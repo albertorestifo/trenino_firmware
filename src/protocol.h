@@ -24,6 +24,8 @@ constexpr uint8_t MESSAGE_TYPE_MODULE_ERROR = 15;
 // Message types 16 and 17 are reserved (formerly stepper axis command/status, 3.1.0-3.2.1)
 constexpr uint8_t MESSAGE_TYPE_SET_GAUGE_POSITION = 18;
 constexpr uint8_t MESSAGE_TYPE_ZERO_GAUGE = 19;
+constexpr uint8_t MESSAGE_TYPE_SET_RAW_STREAM = 20; // 3.5.0
+constexpr uint8_t MESSAGE_TYPE_RAW_SAMPLE = 21; // 3.5.0
 
 // Module Type constants for Configure message
 constexpr uint8_t MODULE_TYPE_ANALOG = 0;
@@ -68,14 +70,36 @@ struct GaugeConfig {
 // Does not check board support for the direct driver (ConfigManager does).
 bool isValidGaugeConfig(const GaugeConfig& gauge);
 
-// MT6701 payload: [i2c_address][pin][sensitivity]
-constexpr uint8_t MT6701_PAYLOAD_SIZE = 3;
+// Analog filter parameters (analog and MT6701 inputs, 3.5.0). The legacy
+// payloads carried a sensitivity byte instead; it is ignored and the
+// defaults apply.
+constexpr uint8_t FILTER_HYSTERESIS_MIN = 1;
+constexpr uint8_t FILTER_HYSTERESIS_MAX = 64;
+constexpr uint8_t FILTER_SMOOTHING_MAX = 6;
+constexpr uint8_t FILTER_DEFAULT_HYSTERESIS = 3;
+constexpr uint8_t FILTER_DEFAULT_SMOOTHING = 5;
 
-// 7-bit address 0x08-0x77 and sensitivity 0-10.
-inline bool isValidMT6701Config(uint8_t i2c_address, uint8_t sensitivity)
+inline bool isValidFilterConfig(uint8_t hysteresis, uint8_t smoothing)
+{
+    return hysteresis >= FILTER_HYSTERESIS_MIN && hysteresis <= FILTER_HYSTERESIS_MAX
+        && smoothing <= FILTER_SMOOTHING_MAX;
+}
+
+// Analog payload: [pin][hysteresis][smoothing]; legacy [pin][sensitivity]
+constexpr uint8_t ANALOG_PAYLOAD_SIZE = 3;
+constexpr uint8_t ANALOG_LEGACY_PAYLOAD_SIZE = 2;
+
+// MT6701 payload: [i2c_address][pin][hysteresis][smoothing];
+// legacy [i2c_address][pin][sensitivity]
+constexpr uint8_t MT6701_PAYLOAD_SIZE = 4;
+constexpr uint8_t MT6701_LEGACY_PAYLOAD_SIZE = 3;
+
+// 7-bit address 0x08-0x77 and valid filter parameters.
+inline bool isValidMT6701Config(uint8_t i2c_address, uint8_t hysteresis, uint8_t smoothing)
 {
     // 0x06 is reserved in the I2C spec but is the MT6701's factory address.
-    return (i2c_address == 0x06 || (i2c_address >= 0x08 && i2c_address <= 0x77)) && sensitivity <= 10;
+    return (i2c_address == 0x06 || (i2c_address >= 0x08 && i2c_address <= 0x77))
+        && isValidFilterConfig(hysteresis, smoothing);
 }
 
 // Maximum payload size
@@ -123,7 +147,8 @@ struct Configure {
         // MODULE_TYPE_ANALOG
         struct {
             uint8_t pin;
-            uint8_t sensitivity;
+            uint8_t hysteresis;
+            uint8_t smoothing;
         } analog;
 
         // MODULE_TYPE_BUTTON
@@ -153,7 +178,8 @@ struct Configure {
         struct {
             uint8_t i2c_address;
             uint8_t pin; // report pin: InputValue messages carry it
-            uint8_t sensitivity;
+            uint8_t hysteresis;
+            uint8_t smoothing;
         } mt6701;
     };
 
@@ -164,7 +190,8 @@ struct Configure {
         , module_type(MODULE_TYPE_ANALOG)
     {
         analog.pin = 0;
-        analog.sensitivity = 0;
+        analog.hysteresis = FILTER_DEFAULT_HYSTERESIS;
+        analog.smoothing = FILTER_DEFAULT_SMOOTHING;
     }
 
     // Encode to buffer (returns number of bytes written, 0 on error)
@@ -315,6 +342,27 @@ struct ZeroGauge {
     bool decode(const uint8_t* buffer, size_t length);
 };
 
+// SetRawStream - host turns the raw stream of an analog or MT6701 input on
+// (enable 1, also renews it) or off (0). The device turns it off by itself
+// 5 s after the last enable. Exactly 3 bytes. No reply.
+struct SetRawStream {
+    uint8_t pin;
+    uint8_t enable;
+
+    size_t encode(uint8_t* buffer, size_t buffer_size) const;
+    bool decode(const uint8_t* buffer, size_t length);
+};
+
+// RawSample - device sends one unfiltered tick value (about every 4 ms) of
+// an input whose raw stream is on. Same layout as InputValue.
+struct RawSample {
+    uint8_t pin;
+    int16_t value;
+
+    size_t encode(uint8_t* buffer, size_t buffer_size) const;
+    bool decode(const uint8_t* buffer, size_t length);
+};
+
 // Generic message union for decoding
 struct Message {
     uint8_t message_type;
@@ -336,6 +384,8 @@ struct Message {
         ModuleError module_error;
         SetGaugePosition set_gauge_position;
         ZeroGauge zero_gauge;
+        SetRawStream set_raw_stream;
+        RawSample raw_sample;
     };
 
     Message()
@@ -393,6 +443,10 @@ struct Message {
     bool isSetGaugePosition() const { return message_type == MESSAGE_TYPE_SET_GAUGE_POSITION; }
 
     bool isZeroGauge() const { return message_type == MESSAGE_TYPE_ZERO_GAUGE; }
+
+    bool isSetRawStream() const { return message_type == MESSAGE_TYPE_SET_RAW_STREAM; }
+
+    bool isRawSample() const { return message_type == MESSAGE_TYPE_RAW_SAMPLE; }
 };
 
 } // namespace Protocol

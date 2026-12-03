@@ -49,19 +49,15 @@ EEPROMClass EEPROM;
 
 namespace Modules {
 
-AnalogSensor::AnalogSensor(uint8_t pin_number, uint8_t sensitivity_level)
+AnalogSensor::AnalogSensor(uint8_t pin_number, uint8_t hysteresis, uint8_t smoothing)
     : pin(pin_number)
-    , sensitivity(sensitivity_level)
-    , current_value(0)
-    , last_sent(0)
-    , scans_since_send(0)
-    , min_send_interval(0)
+    , channel(hysteresis, smoothing, true, false)
 {}
 bool AnalogSensor::begin() { return true; }
 void AnalogSensor::scan() {}
 Reading AnalogSensor::getReading() { return Reading(); }
-bool AnalogSensor::shouldSend() { return false; }
-uint16_t AnalogSensor::computeMinSendInterval() const { return 0; }
+bool AnalogSensor::getRawSample(Reading&) { return false; }
+bool AnalogSensor::setRawStream(bool) { return true; }
 
 ButtonSensor::ButtonSensor(uint8_t pin_number, uint8_t debounce_scans)
     : pin(pin_number)
@@ -120,19 +116,19 @@ bool HT16K33Module::writeWithRetry(const uint8_t*, uint8_t) { return true; }
 // UNIT_TEST reset helper so any future include doesn't fail to link.
 void ht16k33_reset_wire_state() {}
 
-MT6701Module::MT6701Module(uint8_t i2c_address, uint8_t report_pin, uint8_t)
+MT6701Module::MT6701Module(uint8_t i2c_address, uint8_t report_pin, uint8_t hysteresis, uint8_t smoothing)
     : i2c_address_(i2c_address)
     , report_pin_(report_pin)
-    , min_send_interval_(0)
-    , current_value_(0)
-    , last_sent_(0)
-    , scans_since_send_(0)
-    , has_value_(false)
-    , sent_once_(false)
+    , lost_(false)
+    , failed_reads_(0)
+    , last_try_ms_(0)
+    , channel_(hysteresis, smoothing, false, true)
 {}
 bool MT6701Module::begin() { return true; }
 void MT6701Module::scan() {}
 Reading MT6701Module::getReading() { return Reading(); }
+bool MT6701Module::getRawSample(Reading&) { return false; }
+bool MT6701Module::setRawStream(bool) { return true; }
 
 } // namespace Modules
 

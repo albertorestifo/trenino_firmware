@@ -37,9 +37,18 @@ void scan();
 // Populates the reading parameter with the sensor reading
 bool getNextReading(Modules::Reading& reading);
 
+// Next unfiltered tick value of an input whose raw stream is on.
+// Returns false when there is none.
+bool getNextRawSample(Modules::Reading& sample);
+
 // Get sensor by pin number
 // Returns nullptr if not found
 Modules::IModule* getModuleByPin(uint8_t pin);
+
+// Turn the raw stream of the analog input on `pin` on or off. Pin numbers are
+// not unique across module types, so every module with that pin is asked.
+// Returns false when none has a raw stream.
+bool setRawStream(uint8_t pin, bool enable);
 
 // Get module by I2C address. Returns nullptr if not found or if address is 0.
 Modules::IModule* getModuleByI2CAddress(uint8_t address);

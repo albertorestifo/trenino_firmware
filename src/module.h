@@ -58,6 +58,22 @@ public:
     // (suitable for output-only modules).
     virtual Reading getReading() { return Reading(); }
 
+    // Raw stream (analog inputs only): an unfiltered tick value to send as
+    // RawSample. Separate from getReading() so one scan can yield both.
+    virtual bool getRawSample(Reading& sample)
+    {
+        (void)sample;
+        return false;
+    }
+
+    // Turn the raw stream on (or renew it) or off. Returns false if the
+    // module has no raw stream.
+    virtual bool setRawStream(bool enable)
+    {
+        (void)enable;
+        return false;
+    }
+
     // Get the module type
     virtual ModuleType getType() const = 0;
 

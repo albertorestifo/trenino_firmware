@@ -12,19 +12,13 @@ bool g_mt6701_wire_initialized = false;
 void mt6701_reset_wire_state() { g_mt6701_wire_initialized = false; }
 #endif
 
-MT6701Module::MT6701Module(uint8_t i2c_address, uint8_t report_pin, uint8_t sensitivity)
+MT6701Module::MT6701Module(uint8_t i2c_address, uint8_t report_pin, uint8_t hysteresis, uint8_t smoothing)
     : i2c_address_(i2c_address)
     , report_pin_(report_pin)
-    , min_send_interval_((uint8_t)(11 - (sensitivity > 10 ? 10 : sensitivity)))
-    , current_value_(0)
-    , last_sent_(0)
-    , scans_since_send_(0)
-    , has_value_(false)
-    , sent_once_(false)
     , lost_(false)
     , failed_reads_(0)
-    , last_send_ms_(0)
     , last_try_ms_(0)
+    , channel_(hysteresis, smoothing, false, true)
 {
 }
 
@@ -40,14 +34,9 @@ bool MT6701Module::begin()
         g_mt6701_wire_initialized = true;
     }
 
-    current_value_ = 0;
-    last_sent_ = 0;
-    scans_since_send_ = 0;
-    has_value_ = false;
-    sent_once_ = false;
+    channel_.reset();
     failed_reads_ = 0;
     lost_ = false;
-    last_send_ms_ = millis();
     last_try_ms_ = millis();
 
     uint16_t angle;
@@ -56,8 +45,7 @@ bool MT6701Module::begin()
         lost_ = true;
         return false;
     }
-    current_value_ = angle;
-    has_value_ = true;
+    channel_.addSample(angle, millis());
     return true;
 }
 
@@ -84,10 +72,6 @@ bool MT6701Module::readAngle(uint16_t& angle)
 
 void MT6701Module::scan()
 {
-    if (scans_since_send_ < 0xFFFF) {
-        scans_since_send_++;
-    }
-
     unsigned long now = millis();
     if (lost_ && now - last_try_ms_ < RETRY_MS) {
         return;
@@ -96,46 +80,42 @@ void MT6701Module::scan()
 
     uint16_t angle;
     if (readAngle(angle)) {
-        current_value_ = angle;
-        has_value_ = true;
         failed_reads_ = 0;
         if (lost_) {
-            // Back: send the first good value at once.
+            // Back: re-prime so the first good value is sent at once.
             lost_ = false;
-            sent_once_ = false;
-            scans_since_send_ = min_send_interval_;
+            channel_.reset();
         }
+        channel_.addSample(angle, now);
         return;
     }
 
     if (!lost_ && ++failed_reads_ >= LOST_AFTER) {
         lost_ = true;
-        has_value_ = false; // stop the keep-alive so the host sees the sensor go quiet
     }
-}
-
-bool MT6701Module::shouldSend() const
-{
-    if (!has_value_) return false;
-    if (!sent_once_) return scans_since_send_ >= min_send_interval_;
-    if (millis() - last_send_ms_ >= KEEPALIVE_MS) return true;
-    if (scans_since_send_ < min_send_interval_) return false;
-    // Circular distance, so 16383 -> 0 counts as a step of 1.
-    uint16_t delta = (current_value_ > last_sent_) ? (current_value_ - last_sent_) : (last_sent_ - current_value_);
-    if (delta > (MAX_VALUE + 1) / 2) delta = (uint16_t)(MAX_VALUE + 1 - delta);
-    return delta > DEAD_ZONE;
 }
 
 Reading MT6701Module::getReading()
 {
-    if (!shouldSend()) {
+    uint16_t value;
+    if (!channel_.takeValue(value)) {
         return Reading();
     }
-    last_sent_ = current_value_;
-    last_send_ms_ = millis();
-    scans_since_send_ = 0;
-    sent_once_ = true;
-    return Reading((int16_t)current_value_, ModuleType::MT6701, report_pin_);
+    return Reading((int16_t)value, ModuleType::MT6701, report_pin_);
+}
+
+bool MT6701Module::getRawSample(Reading& sample)
+{
+    uint16_t value;
+    if (!channel_.takeRawSample(value)) return false;
+    sample = Reading((int16_t)value, ModuleType::MT6701, report_pin_);
+    return true;
+}
+
+bool MT6701Module::setRawStream(bool enable)
+{
+    channel_.setRawStream(enable, millis());
+    return true;
 }
 
 } // namespace Modules

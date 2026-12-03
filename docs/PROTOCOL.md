@@ -65,6 +65,8 @@ All messages start with a 1-byte message type.
 | (reserved) | 17 | — | Reserved (formerly stepper axis status, 3.1.0–3.2.1) |
 | SetGaugePosition | 18 | Host → Device | Move an X27 gauge (3.3.0) |
 | ZeroGauge | 19 | Host → Device | Re-zero an X27 gauge (3.3.0) |
+| SetRawStream | 20 | Host → Device | Turn an analog input's raw stream on or off (3.5.0) |
+| RawSample | 21 | Device → Host | One unfiltered value of an analog input (3.5.0) |
 
 ## Message Definitions
 
@@ -107,13 +109,16 @@ The message uses a discriminated union based on `module_type`.
 **Analog Payload (module_type = 0)**
 
 ```
-[pin: u8] [sensitivity: u8]
+[pin: u8] [hysteresis: u8] [smoothing: u8]
 ```
 
 | Field | Description |
 |-------|-------------|
 | pin | Hardware pin number |
-| sensitivity | 0-10 (higher = more frequent updates) |
+| hysteresis | 1–64 counts. See [Analog filter](#analog-filter) |
+| smoothing | 0–6. See [Analog filter](#analog-filter) |
+
+An out-of-range `hysteresis` or `smoothing` gives `ConfigurationError`. The legacy payload of hosts before firmware 3.5.0, `[pin][sensitivity]` (2 bytes), is still accepted: the sensitivity byte is ignored and the defaults apply (hysteresis 3, smoothing 5).
 
 **Button Payload (module_type = 1)**
 
@@ -158,18 +163,19 @@ Matrix buttons are reported using virtual pins: `pin = 128 + (row * num_cols + c
 **MT6701 Payload (module_type = 8, firmware 3.4.0)**
 
 ```
-[i2c_address: u8] [pin: u8] [sensitivity: u8]
+[i2c_address: u8] [pin: u8] [hysteresis: u8] [smoothing: u8]
 ```
 
 | Field | Description |
 |-------|-------------|
 | i2c_address | The sensor's 7-bit address: 0x06 (factory) or 0x46 (alternate, saved in the chip's EEPROM). Accepted: 0x06 and 0x08–0x77 |
 | pin | Report pin: the `pin` the device puts in this sensor's `InputValue` messages. The host picks a number no other input uses |
-| sensitivity | 0-10, as for analog inputs |
+| hysteresis | 1–64 counts, as for analog inputs |
+| smoothing | 0–6, as for analog inputs |
 
-The packet must be exactly 11 bytes. An invalid address or sensitivity gives `ConfigurationError`.
+The packet must be exactly 12 bytes. An invalid address, hysteresis or smoothing gives `ConfigurationError`. The 3.4.0 payload `[i2c_address][pin][sensitivity]` (exactly 11 bytes) is still accepted: the sensitivity byte is ignored and the defaults apply (hysteresis 3, smoothing 5).
 
-The device reads the 14-bit angle from registers 0x03/0x04 every scan and sends it as `InputValue` with `value` 0–16383 (one full turn). It sends when the angle moved more than 3 counts, measured the short way round so 16383 → 0 is one count, no faster than the sensitivity allows, and at least every 2 s (by `millis()`). A failed read keeps the last value. After 3 failed reads in a row the sensor counts as lost: the device stops sending it, including the 2 s keep-alive, so the host can tell a missing sensor from a still lever by its silence. A lost sensor is retried every 500 ms (by `millis()`, since the main loop is not paced), because on a stuck bus each attempt can block for the 25 ms Wire timeout; its first good read is sent at once. A sensor that doesn't answer when the configuration starts is also reported as `ModuleError` with its `i2c_address`, and starts out lost. The 0/16383 wrap is left to the host, which calibrates the lever's travel.
+The device reads the 14-bit angle from registers 0x03/0x04 every scan and sends it as `InputValue` with `value` 0–16383 (one full turn), filtered like an analog input (see [Analog filter](#analog-filter)) but with circular maths, so 16383 → 0 is a step of one count, and without the median. A failed read adds no sample. After 3 failed reads in a row the sensor counts as lost: it has no samples, so the device stops sending it, including the 2 s keep-alive and any raw samples, so the host can tell a missing sensor from a still lever by its silence. A lost sensor is retried every 500 ms (by `millis()`, since the main loop is not paced), because on a stuck bus each attempt can block for the 25 ms Wire timeout; the filter starts over when it is back, so its first good read is sent at once. A sensor that doesn't answer when the configuration starts is also reported as `ModuleError` with its `i2c_address`, and starts out lost. The 0/16383 wrap is left to the host, which calibrates the lever's travel.
 
 ### ConfigurationStored (3)
 
@@ -189,7 +195,7 @@ The device reads the 14-bit angle from registers 0x03/0x04 every scan and sends 
 [type: u8 = 5] [pin: u8] [value: i16]
 ```
 
-Value is the raw ADC reading (0-1023 for 10-bit ADC), or the 14-bit angle (0-16383) for an MT6701.
+For an analog input, `value` is the filtered ADC reading in ADC counts (0-1023 for a 10-bit ADC, 0-4095 for a 12-bit one), or the filtered 14-bit angle (0-16383) for an MT6701; see [Analog filter](#analog-filter). An analog input sends its first value at once when it starts, then when it moved, and repeats the last sent value as a keep-alive after 500 ticks (about 2 s) without a send, and after 2.5 s at the latest when a slow main loop stretches the ticks. The keep-alive never carries a new value.
 
 ### Heartbeat (6)
 
@@ -297,6 +303,41 @@ Fire-and-forget, like `SetOutput`: no reply. The latest position wins. A pin tha
 
 Runs the zero sequence again (see below), then moves back to the latest position. No reply. The packet must be exactly 2 bytes.
 
+### SetRawStream (20)
+
+```
+[type: u8 = 20] [pin: u8] [enable: u8]
+```
+
+| Field | Description |
+|-------|-------------|
+| pin | An analog input's pin, or an MT6701's report pin |
+| enable | 1 turns the stream on, or renews it; 0 turns it off |
+
+While the stream of an input is on, the device sends every tick value of it as `RawSample`, in addition to (never instead of) the normal filtered `InputValue` messages, which are unchanged. The stream turns itself off 5 s after the last enable, so a crashed host cannot leave it on: renew it every 2 s or so. A `pin` that is not an analog or MT6701 input is ignored. No reply. The packet must be exactly 3 bytes. Hosts gate it on version >= 3.5.0.
+
+### RawSample (21)
+
+```
+[type: u8 = 21] [pin: u8] [value: i16 LE]
+```
+
+One tick value (see [Analog filter](#analog-filter)) of an input whose raw stream is on: the sampler's output before the filter core, in the same counts as `InputValue`. About 250 per second per input, one per tick; fewer when the main loop is slower than 4 ms.
+
+## Analog filter
+
+Firmware 3.5.0 filters analog inputs (type 0) and MT6701 sensors (type 8) in three stages. Earlier firmware sent single raw samples, paced by `sensitivity`.
+
+1. **Sampler.** Each scan reads one raw sample. Analog inputs take the median of the last 3 raw samples, which removes single-sample wiper spikes. The samples are averaged in blocks of 4 ms (by `millis()`): the first sample at least 4 ms after a block started closes it, and the rounded (half up) average is one **tick value**. For the MT6701 the average is circular: the shortest signed distances to the block's first sample are averaged and added back modulo 16384. The first sample after an input starts (or an MT6701 comes back) is a tick on its own, so the input reports at once.
+2. **Filter core.** Per tick, integer maths in Q8 fixed point, exactly `FilterCore` in the reference implementation the host uses to choose the parameters:
+   - A fast stage follows the ticks with a shift of `min(2, smoothing)` (about 4 ticks).
+   - The output follows the fast stage at once when they are `hysteresis` counts or more apart (real movement, about 16 ms of lag), and otherwise slowly, with a shift of `smoothing`.
+   - A value is sent when the output is `hysteresis` counts from the last sent value, or `fine = max(1, hysteresis / 2)` counts from it and nothing was sent for 38 ticks (about 150 ms). So the input is quiet at rest, and its resolution at rest is `fine` counts.
+   - After 500 ticks (about 2 s) without a send, the last sent value is repeated.
+3. **Raw stream.** See `SetRawStream (20)`.
+
+The host measures the noise of an input during calibration and chooses `hysteresis` and `smoothing`; hosts that don't measure send the defaults, hysteresis 3 and smoothing 5.
+
 ## X27 gauge module (type 7)
 
 Firmware 3.3.0 drives X27.168 gauge steppers (and pin-compatible clones) as a normal module: configured with `Configure`, stored in EEPROM, driven with `SetGaugePosition`. Hosts gate it on version >= 3.3.0. Wiring for every board is in [GAUGE_WIRING.md](GAUGE_WIRING.md).
@@ -356,7 +397,7 @@ After a successful `ConfigurationStored`, the device may send one `ModuleError (
 Modules are addressed in two ways depending on their type:
 
 - **Hardware-pin modules** (Analog, Button, Matrix, Gauge): identified by the `pin` field in `Configure` and `InputValue`, or `pins[0]` for a gauge. Matrix buttons use virtual pin numbers (`128 + row * num_cols + col`).
-- **MT6701 sensors**: configured by `i2c_address`, reported in `InputValue` under their report `pin`, and in `ModuleError` by `i2c_address`.
+- **MT6701 sensors**: configured by `i2c_address`, reported in `InputValue` and `RawSample` under their report `pin` (also used by `SetRawStream`), and in `ModuleError` by `i2c_address`.
 - **I2C-addressed modules** (HT16K33): identified by the `i2c_address` field in `Configure`, `WriteSegments`, `SetModuleBrightness`, and `ModuleError`.
 
 **Only one I2C bus is supported.** All I2C modules share the same bus. Each must have a distinct I2C address.

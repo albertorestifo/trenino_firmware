@@ -182,8 +182,11 @@ void storeToEEPROM(uint32_t config_id, const ModuleConfig* modules, uint8_t num_
 #endif
     int addr = 0;
 
-    // Write magic number
-    eeprom_put(EEPROM_MAGIC_ADDR, EEPROM_MAGIC);
+    // Invalidate first and write the magic last, so a write cut short by a reset
+    // reads as "no configuration" (the host sends it again) and never as a
+    // half-written one. This matters most for the format 5 conversion, which
+    // rewrites records in place under a new layout.
+    eeprom_put(EEPROM_MAGIC_ADDR, (uint32_t)0);
 
     // Write EEPROM format version (for compatibility checking)
     eeprom_put(EEPROM_VERSION_ADDR, EEPROM_FORMAT_VERSION);
@@ -203,10 +206,9 @@ void storeToEEPROM(uint32_t config_id, const ModuleConfig* modules, uint8_t num_
 
         switch (modules[i].module_type) {
         case Protocol::MODULE_TYPE_ANALOG:
-            eeprom_put(addr, modules[i].analog.pin);
-            addr += sizeof(uint8_t);
-            eeprom_put(addr, modules[i].analog.sensitivity);
-            addr += sizeof(uint8_t);
+            eeprom_put(addr++, modules[i].analog.pin);
+            eeprom_put(addr++, modules[i].analog.hysteresis);
+            eeprom_put(addr++, modules[i].analog.smoothing);
             break;
 
         case Protocol::MODULE_TYPE_BUTTON:
@@ -258,10 +260,14 @@ void storeToEEPROM(uint32_t config_id, const ModuleConfig* modules, uint8_t num_
         case Protocol::MODULE_TYPE_MT6701:
             eeprom_put(addr++, modules[i].mt6701.i2c_address);
             eeprom_put(addr++, modules[i].mt6701.pin);
-            eeprom_put(addr++, modules[i].mt6701.sensitivity);
+            eeprom_put(addr++, modules[i].mt6701.hysteresis);
+            eeprom_put(addr++, modules[i].mt6701.smoothing);
             break;
         }
     }
+
+    // Valid from here on
+    eeprom_put(EEPROM_MAGIC_ADDR, EEPROM_MAGIC);
 
     // Commit changes for platforms that require it
     eeprom_commit();
@@ -282,7 +288,11 @@ bool loadFromEEPROM()
     // Read and verify EEPROM format version
     uint8_t stored_version;
     eeprom_get(EEPROM_VERSION_ADDR, stored_version);
-    if (stored_version != EEPROM_FORMAT_VERSION) {
+    // Format 5 differs only in the analog and MT6701 records (a sensitivity
+    // byte instead of hysteresis and smoothing), so it is converted below
+    // rather than lost on the firmware update.
+    bool convert = stored_version == EEPROM_FORMAT_VERSION_SENSITIVITY;
+    if (stored_version != EEPROM_FORMAT_VERSION && !convert) {
         // Version mismatch - clear EEPROM to invalidate old config
         // This prevents loading incompatible configurations after firmware updates
         uint32_t zero = 0;
@@ -309,12 +319,22 @@ bool loadFromEEPROM()
         addr += sizeof(uint8_t);
 
         switch (g_current_modules[i].module_type) {
-        case Protocol::MODULE_TYPE_ANALOG:
-            eeprom_get(addr, g_current_modules[i].analog.pin);
-            addr += sizeof(uint8_t);
-            eeprom_get(addr, g_current_modules[i].analog.sensitivity);
-            addr += sizeof(uint8_t);
+        case Protocol::MODULE_TYPE_ANALOG: {
+            ModuleConfig& m = g_current_modules[i];
+            eeprom_get(addr++, m.analog.pin);
+            if (convert) {
+                addr++; // sensitivity
+                m.analog.hysteresis = Protocol::FILTER_DEFAULT_HYSTERESIS;
+                m.analog.smoothing = Protocol::FILTER_DEFAULT_SMOOTHING;
+            } else {
+                eeprom_get(addr++, m.analog.hysteresis);
+                eeprom_get(addr++, m.analog.smoothing);
+            }
+            if (!Protocol::isValidFilterConfig(m.analog.hysteresis, m.analog.smoothing)) {
+                return false;
+            }
             break;
+        }
 
         case Protocol::MODULE_TYPE_BUTTON:
             eeprom_get(addr, g_current_modules[i].button.pin);
@@ -367,15 +387,23 @@ bool loadFromEEPROM()
             break;
         }
 
-        case Protocol::MODULE_TYPE_MT6701:
-            eeprom_get(addr++, g_current_modules[i].mt6701.i2c_address);
-            eeprom_get(addr++, g_current_modules[i].mt6701.pin);
-            eeprom_get(addr++, g_current_modules[i].mt6701.sensitivity);
-            if (!Protocol::isValidMT6701Config(g_current_modules[i].mt6701.i2c_address,
-                    g_current_modules[i].mt6701.sensitivity)) {
+        case Protocol::MODULE_TYPE_MT6701: {
+            ModuleConfig& m = g_current_modules[i];
+            eeprom_get(addr++, m.mt6701.i2c_address);
+            eeprom_get(addr++, m.mt6701.pin);
+            if (convert) {
+                addr++; // sensitivity
+                m.mt6701.hysteresis = Protocol::FILTER_DEFAULT_HYSTERESIS;
+                m.mt6701.smoothing = Protocol::FILTER_DEFAULT_SMOOTHING;
+            } else {
+                eeprom_get(addr++, m.mt6701.hysteresis);
+                eeprom_get(addr++, m.mt6701.smoothing);
+            }
+            if (!Protocol::isValidMT6701Config(m.mt6701.i2c_address, m.mt6701.hysteresis, m.mt6701.smoothing)) {
                 return false;
             }
             break;
+        }
 
         default:
             return false; // Unknown input type
@@ -385,6 +413,11 @@ bool loadFromEEPROM()
     if (countGauges(g_current_modules, g_current_num_modules) > Protocol::MAX_GAUGES
         || gaugePinsConflict(g_current_modules, g_current_num_modules)) {
         return false;
+    }
+
+    if (convert) {
+        // Same config_id, so the host sees the controller as configured.
+        storeToEEPROM(g_current_config_id, g_current_modules, g_current_num_modules);
     }
 
     return true;

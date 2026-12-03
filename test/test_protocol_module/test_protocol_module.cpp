@@ -321,30 +321,96 @@ void test_configure_mt6701_wire_layout_and_roundtrip()
     Configure cfg;
     cfg.config_id = 0x01020304; cfg.total_parts = 2; cfg.part_number = 1;
     cfg.module_type = MODULE_TYPE_MT6701;
-    cfg.mt6701.i2c_address = 0x46; cfg.mt6701.pin = 241; cfg.mt6701.sensitivity = 7;
+    cfg.mt6701.i2c_address = 0x46; cfg.mt6701.pin = 241;
+    cfg.mt6701.hysteresis = 16; cfg.mt6701.smoothing = 6;
     uint8_t b[32];
-    TEST_ASSERT_EQUAL(11, cfg.encode(b, sizeof(b)));
-    const uint8_t expected[] = { 2, 4, 3, 2, 1, 2, 1, 8, 0x46, 241, 7 };
-    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, b, 11);
+    TEST_ASSERT_EQUAL(12, cfg.encode(b, sizeof(b)));
+    const uint8_t expected[] = { 2, 4, 3, 2, 1, 2, 1, 8, 0x46, 241, 16, 6 };
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, b, 12);
 
     Configure out;
-    TEST_ASSERT_TRUE(out.decode(b, 11));
+    TEST_ASSERT_TRUE(out.decode(b, 12));
     TEST_ASSERT_EQUAL_UINT8(MODULE_TYPE_MT6701, out.module_type);
     TEST_ASSERT_EQUAL_UINT8(0x46, out.mt6701.i2c_address);
     TEST_ASSERT_EQUAL_UINT8(241, out.mt6701.pin);
-    TEST_ASSERT_EQUAL_UINT8(7, out.mt6701.sensitivity);
+    TEST_ASSERT_EQUAL_UINT8(16, out.mt6701.hysteresis);
+    TEST_ASSERT_EQUAL_UINT8(6, out.mt6701.smoothing);
     TEST_ASSERT_FALSE(out.decode(b, 10));
-    TEST_ASSERT_FALSE(out.decode(b, 12));
+    TEST_ASSERT_FALSE(out.decode(b, 13));
+}
+
+// Hosts before 3.5.0 send [i2c_address][pin][sensitivity]: defaults apply.
+void test_configure_mt6701_legacy_payload()
+{
+    const uint8_t legacy[] = { 2, 4, 3, 2, 1, 2, 1, 8, 0x46, 241, 7 };
+    Configure out;
+    TEST_ASSERT_TRUE(out.decode(legacy, sizeof(legacy)));
+    TEST_ASSERT_EQUAL_UINT8(0x46, out.mt6701.i2c_address);
+    TEST_ASSERT_EQUAL_UINT8(241, out.mt6701.pin);
+    TEST_ASSERT_EQUAL_UINT8(FILTER_DEFAULT_HYSTERESIS, out.mt6701.hysteresis);
+    TEST_ASSERT_EQUAL_UINT8(FILTER_DEFAULT_SMOOTHING, out.mt6701.smoothing);
 }
 
 void test_mt6701_config_validation()
 {
-    TEST_ASSERT_TRUE(isValidMT6701Config(0x06, 5));
-    TEST_ASSERT_TRUE(isValidMT6701Config(0x46, 10));
-    TEST_ASSERT_FALSE(isValidMT6701Config(0x00, 5));
-    TEST_ASSERT_FALSE(isValidMT6701Config(0x07, 5));
-    TEST_ASSERT_FALSE(isValidMT6701Config(0x78, 5));
-    TEST_ASSERT_FALSE(isValidMT6701Config(0x46, 11));
+    TEST_ASSERT_TRUE(isValidMT6701Config(0x06, 3, 5));
+    TEST_ASSERT_TRUE(isValidMT6701Config(0x46, 64, 6));
+    TEST_ASSERT_TRUE(isValidMT6701Config(0x46, 1, 0));
+    TEST_ASSERT_FALSE(isValidMT6701Config(0x00, 3, 5));
+    TEST_ASSERT_FALSE(isValidMT6701Config(0x07, 3, 5));
+    TEST_ASSERT_FALSE(isValidMT6701Config(0x78, 3, 5));
+    TEST_ASSERT_FALSE(isValidMT6701Config(0x46, 0, 5));
+    TEST_ASSERT_FALSE(isValidMT6701Config(0x46, 65, 5));
+    TEST_ASSERT_FALSE(isValidMT6701Config(0x46, 3, 7));
+}
+
+void test_set_raw_stream_wire_layout()
+{
+    SetRawStream msg; msg.pin = 14; msg.enable = 1;
+    uint8_t b[8];
+    TEST_ASSERT_EQUAL(3, msg.encode(b, sizeof(b)));
+    const uint8_t expected[] = { MESSAGE_TYPE_SET_RAW_STREAM, 14, 1 };
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, b, 3);
+    TEST_ASSERT_EQUAL_UINT8(20, MESSAGE_TYPE_SET_RAW_STREAM);
+
+    Message m;
+    TEST_ASSERT_TRUE(m.decode(b, 3));
+    TEST_ASSERT_TRUE(m.isSetRawStream());
+    TEST_ASSERT_EQUAL_UINT8(14, m.set_raw_stream.pin);
+    TEST_ASSERT_EQUAL_UINT8(1, m.set_raw_stream.enable);
+
+    // Exactly 3 bytes.
+    TEST_ASSERT_FALSE(m.decode(b, 2));
+    b[3] = 0;
+    TEST_ASSERT_FALSE(m.decode(b, 4));
+    TEST_ASSERT_EQUAL(0, msg.encode(b, 2));
+}
+
+void test_raw_sample_wire_layout()
+{
+    RawSample msg; msg.pin = 240; msg.value = 16383;
+    uint8_t b[8];
+    TEST_ASSERT_EQUAL(4, msg.encode(b, sizeof(b)));
+    const uint8_t expected[] = { MESSAGE_TYPE_RAW_SAMPLE, 240, 0xFF, 0x3F };
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, b, 4);
+    TEST_ASSERT_EQUAL_UINT8(21, MESSAGE_TYPE_RAW_SAMPLE);
+
+    Message m;
+    TEST_ASSERT_TRUE(m.decode(b, 4));
+    TEST_ASSERT_TRUE(m.isRawSample());
+    TEST_ASSERT_EQUAL_UINT8(240, m.raw_sample.pin);
+    TEST_ASSERT_EQUAL_INT16(16383, m.raw_sample.value);
+    TEST_ASSERT_FALSE(m.decode(b, 3));
+    TEST_ASSERT_EQUAL(0, msg.encode(b, 3));
+}
+
+void test_unknown_message_types_still_decode_as_unknown()
+{
+    uint8_t b[] = { 22, 1, 2, 3 };
+    Message m;
+    TEST_ASSERT_FALSE(m.decode(b, sizeof(b)));
+    b[0] = 0xFE;
+    TEST_ASSERT_FALSE(m.decode(b, sizeof(b)));
 }
 
 void test_gauge_config_validation()
@@ -442,7 +508,11 @@ int main()
     RUN_TEST(test_zero_gauge_roundtrip);
     RUN_TEST(test_removed_stepper_message_types_are_ignored);
     RUN_TEST(test_configure_mt6701_wire_layout_and_roundtrip);
+    RUN_TEST(test_configure_mt6701_legacy_payload);
     RUN_TEST(test_mt6701_config_validation);
+    RUN_TEST(test_set_raw_stream_wire_layout);
+    RUN_TEST(test_raw_sample_wire_layout);
+    RUN_TEST(test_unknown_message_types_still_decode_as_unknown);
 
     return UNITY_END();
 }

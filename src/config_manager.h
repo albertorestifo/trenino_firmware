@@ -49,7 +49,8 @@ struct ModuleConfig {
         // MODULE_TYPE_ANALOG
         struct {
             uint8_t pin;
-            uint8_t sensitivity;
+            uint8_t hysteresis;
+            uint8_t smoothing;
         } analog;
 
         // MODULE_TYPE_BUTTON
@@ -79,7 +80,8 @@ struct ModuleConfig {
         struct {
             uint8_t i2c_address;
             uint8_t pin;
-            uint8_t sensitivity;
+            uint8_t hysteresis;
+            uint8_t smoothing;
         } mt6701;
     };
 
@@ -87,7 +89,8 @@ struct ModuleConfig {
         : module_type(Protocol::MODULE_TYPE_ANALOG)
     {
         analog.pin = 0;
-        analog.sensitivity = 0;
+        analog.hysteresis = Protocol::FILTER_DEFAULT_HYSTERESIS;
+        analog.smoothing = Protocol::FILTER_DEFAULT_SMOOTHING;
     }
 };
 
@@ -207,8 +210,12 @@ public:
 
         switch (cfg.module_type) {
         case Protocol::MODULE_TYPE_ANALOG:
+            if (!Protocol::isValidFilterConfig(cfg.analog.hysteresis, cfg.analog.smoothing)) {
+                return false;
+            }
             modules[cfg.part_number].analog.pin = cfg.analog.pin;
-            modules[cfg.part_number].analog.sensitivity = cfg.analog.sensitivity;
+            modules[cfg.part_number].analog.hysteresis = cfg.analog.hysteresis;
+            modules[cfg.part_number].analog.smoothing = cfg.analog.smoothing;
             break;
 
         case Protocol::MODULE_TYPE_BUTTON:
@@ -238,12 +245,13 @@ public:
             break;
 
         case Protocol::MODULE_TYPE_MT6701:
-            if (!Protocol::isValidMT6701Config(cfg.mt6701.i2c_address, cfg.mt6701.sensitivity)) {
+            if (!Protocol::isValidMT6701Config(cfg.mt6701.i2c_address, cfg.mt6701.hysteresis, cfg.mt6701.smoothing)) {
                 return false;
             }
             modules[cfg.part_number].mt6701.i2c_address = cfg.mt6701.i2c_address;
             modules[cfg.part_number].mt6701.pin = cfg.mt6701.pin;
-            modules[cfg.part_number].mt6701.sensitivity = cfg.mt6701.sensitivity;
+            modules[cfg.part_number].mt6701.hysteresis = cfg.mt6701.hysteresis;
+            modules[cfg.part_number].mt6701.smoothing = cfg.mt6701.smoothing;
             break;
 
         default:
@@ -326,7 +334,8 @@ bool checkTimeout();
 void storeToEEPROM(uint32_t config_id, const ModuleConfig* modules, uint8_t num_modules);
 
 // Load configuration from EEPROM
-// Returns true if valid configuration was loaded
+// Returns true if valid configuration was loaded. A format 5 image is
+// converted: defaults for the filter parameters, rewritten as the current format.
 bool loadFromEEPROM();
 
 // Get current configuration ID

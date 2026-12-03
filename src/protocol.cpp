@@ -181,7 +181,7 @@ size_t Configure::encode(uint8_t* buffer, size_t buffer_size) const
     case MODULE_TYPE_EMPTY:
         break;
     case MODULE_TYPE_ANALOG:
-        payload_size = 2; // pin + sensitivity
+        payload_size = ANALOG_PAYLOAD_SIZE;
         break;
     case MODULE_TYPE_BUTTON:
         payload_size = 2; // pin + debounce
@@ -231,7 +231,8 @@ size_t Configure::encode(uint8_t* buffer, size_t buffer_size) const
     switch (module_type) {
     case MODULE_TYPE_ANALOG:
         buffer[offset++] = analog.pin;
-        buffer[offset++] = analog.sensitivity;
+        buffer[offset++] = analog.hysteresis;
+        buffer[offset++] = analog.smoothing;
         break;
 
     case MODULE_TYPE_BUTTON:
@@ -267,7 +268,8 @@ size_t Configure::encode(uint8_t* buffer, size_t buffer_size) const
     case MODULE_TYPE_MT6701:
         buffer[offset++] = mt6701.i2c_address;
         buffer[offset++] = mt6701.pin;
-        buffer[offset++] = mt6701.sensitivity;
+        buffer[offset++] = mt6701.hysteresis;
+        buffer[offset++] = mt6701.smoothing;
         break;
     }
 
@@ -309,11 +311,18 @@ bool Configure::decode(const uint8_t* buffer, size_t length)
     // Type-specific payload
     switch (module_type) {
     case MODULE_TYPE_ANALOG:
-        if (length < HEADER_SIZE + 2) {
+        if (length < HEADER_SIZE + ANALOG_LEGACY_PAYLOAD_SIZE) {
             return false; // Not enough data for analog payload
         }
         analog.pin = buffer[offset++];
-        analog.sensitivity = buffer[offset++];
+        if (length == HEADER_SIZE + ANALOG_LEGACY_PAYLOAD_SIZE) {
+            // Hosts before 3.5.0 send [pin][sensitivity]: use the defaults.
+            analog.hysteresis = FILTER_DEFAULT_HYSTERESIS;
+            analog.smoothing = FILTER_DEFAULT_SMOOTHING;
+        } else {
+            analog.hysteresis = buffer[offset++];
+            analog.smoothing = buffer[offset++];
+        }
         break;
 
     case MODULE_TYPE_BUTTON:
@@ -369,12 +378,20 @@ bool Configure::decode(const uint8_t* buffer, size_t length)
         break;
 
     case MODULE_TYPE_MT6701:
-        if (length != HEADER_SIZE + MT6701_PAYLOAD_SIZE) {
+        if (length == HEADER_SIZE + MT6701_PAYLOAD_SIZE) {
+            mt6701.i2c_address = buffer[offset++];
+            mt6701.pin = buffer[offset++];
+            mt6701.hysteresis = buffer[offset++];
+            mt6701.smoothing = buffer[offset++];
+        } else if (length == HEADER_SIZE + MT6701_LEGACY_PAYLOAD_SIZE) {
+            // Hosts before 3.5.0 send [i2c_address][pin][sensitivity].
+            mt6701.i2c_address = buffer[offset++];
+            mt6701.pin = buffer[offset++];
+            mt6701.hysteresis = FILTER_DEFAULT_HYSTERESIS;
+            mt6701.smoothing = FILTER_DEFAULT_SMOOTHING;
+        } else {
             return false;
         }
-        mt6701.i2c_address = buffer[offset++];
-        mt6701.pin = buffer[offset++];
-        mt6701.sensitivity = buffer[offset++];
         break;
 
     default:
@@ -876,6 +893,46 @@ bool ZeroGauge::decode(const uint8_t* buffer, size_t length)
     return true;
 }
 
+// SetRawStream implementation
+
+size_t SetRawStream::encode(uint8_t* buffer, size_t buffer_size) const
+{
+    if (buffer_size < 3) return 0;
+    buffer[0] = MESSAGE_TYPE_SET_RAW_STREAM;
+    buffer[1] = pin;
+    buffer[2] = enable;
+    return 3;
+}
+
+bool SetRawStream::decode(const uint8_t* buffer, size_t length)
+{
+    if (length != 3 || buffer[0] != MESSAGE_TYPE_SET_RAW_STREAM) return false;
+    pin = buffer[1];
+    enable = buffer[2];
+    return true;
+}
+
+// RawSample implementation
+
+size_t RawSample::encode(uint8_t* buffer, size_t buffer_size) const
+{
+    if (buffer_size < 4) return 0;
+    size_t offset = 0;
+    buffer[offset++] = MESSAGE_TYPE_RAW_SAMPLE;
+    buffer[offset++] = pin;
+    put16(buffer, offset, (uint16_t)value);
+    return offset;
+}
+
+bool RawSample::decode(const uint8_t* buffer, size_t length)
+{
+    if (length != 4 || buffer[0] != MESSAGE_TYPE_RAW_SAMPLE) return false;
+    size_t offset = 1;
+    pin = buffer[offset++];
+    value = (int16_t)get16(buffer, offset);
+    return true;
+}
+
 // Message implementation (for generic decoding)
 
 bool Message::decode(const uint8_t* buffer, size_t length)
@@ -934,6 +991,12 @@ bool Message::decode(const uint8_t* buffer, size_t length)
 
     case MESSAGE_TYPE_ZERO_GAUGE:
         return zero_gauge.decode(buffer, length);
+
+    case MESSAGE_TYPE_SET_RAW_STREAM:
+        return set_raw_stream.decode(buffer, length);
+
+    case MESSAGE_TYPE_RAW_SAMPLE:
+        return raw_sample.decode(buffer, length);
 
     default:
         return false; // Unknown message type
