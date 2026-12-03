@@ -209,6 +209,7 @@ AnalogChannel::AnalogChannel(uint8_t hysteresis, uint8_t smoothing, bool median,
     : sampler_(median, circular)
     , core_(hysteresis, smoothing, circular ? MT6701_MODULUS : 0)
     , raw_since_ms_(0)
+    , value_ms_(0)
     , raw_value_(0)
     , flags_(0)
 {
@@ -223,6 +224,12 @@ void AnalogChannel::reset()
 
 void AnalogChannel::addSample(uint16_t raw, unsigned long now_ms)
 {
+    // Checked on every sample, so it holds however long a tick takes.
+    if (core_.primed() && (uint16_t)((uint16_t)now_ms - value_ms_) >= KEEPALIVE_MAX_MS) {
+        flags_ |= VALUE_PENDING; // repeats lastSent()
+        value_ms_ = (uint16_t)now_ms;
+    }
+
     uint16_t tick;
     if (!sampler_.add(raw, (uint16_t)now_ms, tick)) return;
 
@@ -235,6 +242,7 @@ void AnalogChannel::addSample(uint16_t raw, unsigned long now_ms)
     }
     if (core_.update(tick)) {
         flags_ |= VALUE_PENDING;
+        value_ms_ = (uint16_t)now_ms;
     }
 }
 

@@ -19,6 +19,9 @@ constexpr uint8_t FAST_SHIFT = 2; // the fast stage averages about 4 ticks
 constexpr uint16_t SETTLE_TICKS = 38; // ~150 ms
 constexpr uint16_t KEEPALIVE_TICKS = 500; // ~2 s
 constexpr uint16_t MT6701_MODULUS = 16384; // one turn of the 14-bit angle
+// Ticks stretch when the main loop is slower than TICK_MS, so the keep-alive is
+// also bounded in wall-clock time: hosts read 5 s of silence as a lost sensor.
+constexpr uint16_t KEEPALIVE_MAX_MS = 2500;
 constexpr uint16_t RAW_STREAM_MS = 5000; // a crashed host cannot leave the stream on
 
 // Two smoothers and a hysteresis gate in Q8 integer maths (see
@@ -37,6 +40,7 @@ public:
     bool update(uint16_t x);
 
     uint16_t lastSent() const { return last_sent_; }
+    bool primed() const { return primed_; }
 
 private:
     int32_t fast_; // Q8
@@ -112,6 +116,7 @@ private:
     // unnoticed while samples arrive (a lost MT6701 has no ticks and no
     // raw samples anyway).
     uint16_t raw_since_ms_;
+    uint16_t value_ms_; // low 16 bits of millis() at the last value
     uint16_t raw_value_;
     uint8_t flags_;
 };

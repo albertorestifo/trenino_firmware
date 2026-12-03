@@ -192,9 +192,7 @@ void handleZeroGauge(const Protocol::ZeroGauge& cmd)
 
 void handleSetRawStream(const Protocol::SetRawStream& cmd)
 {
-    // Modules without a raw stream ignore it (IModule default).
-    Modules::IModule* module = ModuleManager::getModuleByPin(cmd.pin);
-    if (module != nullptr) module->setRawStream(cmd.enable != 0);
+    ModuleManager::setRawStream(cmd.pin, cmd.enable != 0);
 }
 
 void sendIdentityResponse(uint32_t request_id, uint32_t config_id)

@@ -182,8 +182,11 @@ void storeToEEPROM(uint32_t config_id, const ModuleConfig* modules, uint8_t num_
 #endif
     int addr = 0;
 
-    // Write magic number
-    eeprom_put(EEPROM_MAGIC_ADDR, EEPROM_MAGIC);
+    // Invalidate first and write the magic last, so a write cut short by a reset
+    // reads as "no configuration" (the host sends it again) and never as a
+    // half-written one. This matters most for the format 5 conversion, which
+    // rewrites records in place under a new layout.
+    eeprom_put(EEPROM_MAGIC_ADDR, (uint32_t)0);
 
     // Write EEPROM format version (for compatibility checking)
     eeprom_put(EEPROM_VERSION_ADDR, EEPROM_FORMAT_VERSION);
@@ -262,6 +265,9 @@ void storeToEEPROM(uint32_t config_id, const ModuleConfig* modules, uint8_t num_
             break;
         }
     }
+
+    // Valid from here on
+    eeprom_put(EEPROM_MAGIC_ADDR, EEPROM_MAGIC);
 
     // Commit changes for platforms that require it
     eeprom_commit();

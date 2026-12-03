@@ -269,6 +269,30 @@ void test_channel_reports_at_once_then_keepalive_by_ticks()
     TEST_ASSERT_EQUAL_UINT16(512, f.last_value);
 }
 
+// A slow main loop stretches ticks: the keep-alive must still come in time.
+void test_channel_keepalive_is_bounded_in_time_on_a_slow_loop()
+{
+    AnalogChannel ch(3, 5, true, false);
+    unsigned long now = 5000;
+    ch.addSample(512, now);
+    uint16_t v;
+    TEST_ASSERT_TRUE(ch.takeValue(v));
+
+    // One sample every 20 ms: 500 ticks would take 10 s.
+    uint16_t values = 0;
+    unsigned long first_at = 0;
+    for (int i = 0; i < 200; i++) {
+        now += 20;
+        ch.addSample(512, now);
+        if (ch.takeValue(v)) {
+            TEST_ASSERT_EQUAL_UINT16(512, v);
+            if (values++ == 0) first_at = now;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(5000 + KEEPALIVE_MAX_MS, first_at);
+    TEST_ASSERT_EQUAL_UINT16(1, values); // 4 s: one keep-alive, the next is due at 5 s
+}
+
 void test_channel_raw_stream_off_by_default()
 {
     AnalogChannel ch(3, 5, true, false);
@@ -372,6 +396,7 @@ int main(int argc, char** argv)
     RUN_TEST(test_sampler_many_samples_per_block);
     RUN_TEST(test_sampler_reset_makes_next_sample_a_tick);
     RUN_TEST(test_channel_reports_at_once_then_keepalive_by_ticks);
+    RUN_TEST(test_channel_keepalive_is_bounded_in_time_on_a_slow_loop);
     RUN_TEST(test_channel_raw_stream_off_by_default);
     RUN_TEST(test_channel_raw_stream_sends_every_tick_and_times_out);
     RUN_TEST(test_channel_raw_stream_disable);

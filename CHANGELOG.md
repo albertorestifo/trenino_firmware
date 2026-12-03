@@ -14,14 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ticks (circular for the MT6701), and runs an integer filter with two parameters:
   `hysteresis` (1-64 counts) and `smoothing` (0-6). Movement is followed with about
   16 ms of lag; at rest the value stays put. The keep-alive is now 500 ticks (about
-  2 s) and repeats the last sent value. The filter is bit-exact with the host's
+  2 s, 2.5 s at most on a slow main loop) and repeats the last sent value. The filter is bit-exact with the host's
   reference, which chooses the parameters from a noise measurement.
 - Configure payloads: analog `[pin][hysteresis][smoothing]`, MT6701
   `[i2c_address][pin][hysteresis][smoothing]`. The old payloads are still accepted
   with the defaults (hysteresis 3, smoothing 5). Out-of-range values give
   `ConfigurationError`.
 - EEPROM format 6. A format 5 configuration is converted on boot with the defaults
-  and keeps its config_id, so a controller keeps working after the update.
+  and keeps its config_id, so a controller keeps working after the update. The magic
+  number is now written last, so a write cut short by a reset reads as no
+  configuration instead of a damaged one.
 
 ### Added
 - `SetRawStream` (20) and `RawSample` (21): while a host keeps an input's raw stream

@@ -375,6 +375,42 @@ void test_format5_image_is_converted_in_place()
     TEST_ASSERT_EQUAL_UINT8(4, count);
 }
 
+// A reset at any point of the conversion must leave either the old image (which
+// converts on the next boot), the finished one, or none: never a wrong
+// configuration under the same config_id.
+void test_interrupted_format5_conversion_never_loads_a_wrong_config()
+{
+    bool finished = false;
+    for (long budget = 0; budget < 200 && !finished; budget++) {
+        setUp();
+        writeFormat5Image(0xCAFE0005);
+
+        mock_eeprom_write_budget() = budget;
+        ConfigManager::init(); // the reset happens somewhere in here
+        finished = mock_eeprom_write_budget() > 0;
+        mock_eeprom_write_budget() = -1;
+
+        ConfigManager::init(); // next boot
+        uint8_t count = 0;
+        const ConfigManager::ModuleConfig* loaded = ConfigManager::getCurrentConfig(count);
+        if (ConfigManager::getCurrentConfigId() == 0xCAFE0005) {
+            TEST_ASSERT_EQUAL_UINT8(4, count);
+            TEST_ASSERT_EQUAL_UINT8(Protocol::MODULE_TYPE_ANALOG, loaded[0].module_type);
+            TEST_ASSERT_EQUAL_UINT8(14, loaded[0].analog.pin);
+            TEST_ASSERT_EQUAL_UINT8(Protocol::MODULE_TYPE_MT6701, loaded[1].module_type);
+            TEST_ASSERT_EQUAL_UINT8(241, loaded[1].mt6701.pin);
+            TEST_ASSERT_EQUAL_UINT8(Protocol::MODULE_TYPE_BUTTON, loaded[2].module_type);
+            TEST_ASSERT_EQUAL_UINT8(7, loaded[2].button.pin);
+            TEST_ASSERT_EQUAL_UINT8(3, loaded[2].button.debounce);
+            TEST_ASSERT_EQUAL_UINT8(Protocol::MODULE_TYPE_ANALOG, loaded[3].module_type);
+            TEST_ASSERT_EQUAL_UINT8(15, loaded[3].analog.pin);
+        } else {
+            TEST_ASSERT_EQUAL_UINT8(0, count);
+        }
+    }
+    TEST_ASSERT_TRUE(finished);
+}
+
 void test_corrupt_format5_image_is_not_converted()
 {
     writeFormat5Image(77);
@@ -602,6 +638,7 @@ int main()
     RUN_TEST(test_configure_rejects_invalid_mt6701_part);
     RUN_TEST(test_load_rejects_bad_analog_filter_params);
     RUN_TEST(test_format5_image_is_converted_in_place);
+    RUN_TEST(test_interrupted_format5_conversion_never_loads_a_wrong_config);
     RUN_TEST(test_corrupt_format5_image_is_not_converted);
     RUN_TEST(test_format4_image_is_invalidated);
     RUN_TEST(test_configure_validates_analog_filter_params);

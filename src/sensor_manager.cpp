@@ -164,6 +164,16 @@ Modules::IModule* getModuleByPin(uint8_t pin)
     return nullptr;
 }
 
+bool setRawStream(uint8_t pin, bool enable)
+{
+    for (uint8_t i = 0; i < g_module_count; i++) {
+        if (g_modules[i] != nullptr && g_modules[i]->getPin() == pin && g_modules[i]->setRawStream(enable)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 Modules::IModule* getModuleByI2CAddress(uint8_t address)
 {
     if (address == 0) {

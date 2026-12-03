@@ -195,7 +195,7 @@ The device reads the 14-bit angle from registers 0x03/0x04 every scan and sends 
 [type: u8 = 5] [pin: u8] [value: i16]
 ```
 
-For an analog input, `value` is the filtered ADC reading in ADC counts (0-1023 for a 10-bit ADC, 0-4095 for a 12-bit one), or the filtered 14-bit angle (0-16383) for an MT6701; see [Analog filter](#analog-filter). An analog input sends its first value at once when it starts, then when it moved, and repeats the last sent value as a keep-alive after 500 ticks (about 2 s) without a send. The keep-alive never carries a new value.
+For an analog input, `value` is the filtered ADC reading in ADC counts (0-1023 for a 10-bit ADC, 0-4095 for a 12-bit one), or the filtered 14-bit angle (0-16383) for an MT6701; see [Analog filter](#analog-filter). An analog input sends its first value at once when it starts, then when it moved, and repeats the last sent value as a keep-alive after 500 ticks (about 2 s) without a send, and after 2.5 s at the latest when a slow main loop stretches the ticks. The keep-alive never carries a new value.
 
 ### Heartbeat (6)
 
@@ -322,7 +322,7 @@ While the stream of an input is on, the device sends every tick value of it as `
 [type: u8 = 21] [pin: u8] [value: i16 LE]
 ```
 
-One tick value (see [Analog filter](#analog-filter)) of an input whose raw stream is on: the sampler's output before the filter core, in the same counts as `InputValue`. About 250 per second per input, one per tick.
+One tick value (see [Analog filter](#analog-filter)) of an input whose raw stream is on: the sampler's output before the filter core, in the same counts as `InputValue`. About 250 per second per input, one per tick; fewer when the main loop is slower than 4 ms.
 
 ## Analog filter
 
