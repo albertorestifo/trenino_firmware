@@ -55,7 +55,7 @@ bool applyConfiguration(const ConfigManager::ModuleConfig* modules, uint8_t modu
         // Create module based on input type
         switch (config.module_type) {
         case Protocol::MODULE_TYPE_ANALOG:
-            module = new Modules::AnalogSensor(config.analog.pin, config.analog.sensitivity);
+            module = new Modules::AnalogSensor(config.analog.pin, config.analog.hysteresis, config.analog.smoothing);
             break;
 
         case Protocol::MODULE_TYPE_BUTTON:
@@ -85,7 +85,8 @@ bool applyConfiguration(const ConfigManager::ModuleConfig* modules, uint8_t modu
             module = new Modules::MT6701Module(
                 config.mt6701.i2c_address,
                 config.mt6701.pin,
-                config.mt6701.sensitivity);
+                config.mt6701.hysteresis,
+                config.mt6701.smoothing);
             break;
 
         default:
@@ -140,6 +141,17 @@ bool getNextReading(Modules::Reading& reading)
     }
 
     return false; // No readings available
+}
+
+bool getNextRawSample(Modules::Reading& sample)
+{
+    // At most one per module per scan, so no round-robin is needed.
+    for (uint8_t i = 0; i < g_module_count; i++) {
+        if (g_modules[i] != nullptr && g_modules[i]->getRawSample(sample)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 Modules::IModule* getModuleByPin(uint8_t pin)

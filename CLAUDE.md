@@ -53,6 +53,7 @@ See [docs/PROTOCOL.md](docs/PROTOCOL.md) for the serial communication protocol s
 - **config_manager.h/cpp** - Configuration and EEPROM persistence
 - **sensor_manager.h/cpp** - Sensor lifecycle management
 - **analog_sensor.h/cpp** - Analog input implementation
+- **analog_filter.h/cpp** - Analog filtering (median, 4 ms blocks, hysteresis/smoothing core) and raw stream, shared by analog and MT6701 inputs; hardware-free. `FilterCore` must stay bit-exact with the host's reference (`test/test_analog_filter/filter_vectors.h`)
 - **mt6701_module.h/cpp** - MT6701 angle sensor over I2C, 14-bit, reported like an analog input
 - **gauge_module.h/cpp**, **gauge_motion.h/cpp**, **gauge_scheduler.h/cpp**, **gauge_hal*.{h,cpp}** - X27 gauge steppers on a 10 kHz timer interrupt; wiring in [docs/GAUGE_WIRING.md](docs/GAUGE_WIRING.md)
 

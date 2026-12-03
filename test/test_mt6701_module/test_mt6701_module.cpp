@@ -25,15 +25,21 @@ static void queueAngle(uint16_t angle)
     MockWire::queueRead((uint8_t)((angle & 0x3F) << 2));
 }
 
-static Reading scanUntilReading(MT6701Module& mod, uint16_t angle, uint8_t max_scans)
+// One scan per ms at `angle`. Returns the number of readings, the last in `last`.
+static uint16_t run(MT6701Module& mod, uint16_t angle, uint16_t ms, Reading* last = nullptr)
 {
-    for (uint8_t i = 0; i < max_scans; i++) {
+    uint16_t count = 0;
+    for (uint16_t i = 0; i < ms; i++) {
         queueAngle(angle);
         mod.scan();
+        g_now++;
         Reading r = mod.getReading();
-        if (r.has_value) return r;
+        if (r.has_value) {
+            count++;
+            if (last) *last = r;
+        }
     }
-    return Reading();
+    return count;
 }
 
 void test_decode_angle()
@@ -48,7 +54,7 @@ void test_decode_angle()
 
 void test_begin_reads_angle_register_at_address()
 {
-    MT6701Module mod(0x46, 240, 5);
+    MT6701Module mod(0x46, 240, 3, 5);
     queueAngle(1234);
 
     TEST_ASSERT_TRUE(mod.begin());
@@ -57,24 +63,29 @@ void test_begin_reads_angle_register_at_address()
     TEST_ASSERT_EQUAL_UINT8(0x46, MockWire::transactions[0].address);
     TEST_ASSERT_EQUAL_UINT8(1, MockWire::transactions[0].length);
     TEST_ASSERT_EQUAL_UINT8(0x03, MockWire::transactions[0].data[0]);
-    TEST_ASSERT_EQUAL_UINT16(1234, mod.getCurrentValue());
     TEST_ASSERT_EQUAL(ModuleType::MT6701, mod.getType());
     TEST_ASSERT_EQUAL_UINT8(240, mod.getPin());
     TEST_ASSERT_EQUAL_UINT8(0x46, mod.getI2CAddress());
+
+    // The first read is sent at once.
+    Reading r = mod.getReading();
+    TEST_ASSERT_TRUE(r.has_value);
+    TEST_ASSERT_EQUAL_INT16(1234, r.value);
 }
 
 void test_begin_fails_when_sensor_nacks()
 {
-    MT6701Module mod(0x06, 240, 5);
+    MT6701Module mod(0x06, 240, 3, 5);
     MockWire::scheduleNacks(0x06, 1);
 
     TEST_ASSERT_FALSE(mod.begin());
-    TEST_ASSERT_FALSE(mod.hasValue());
+    TEST_ASSERT_TRUE(mod.isLost());
+    TEST_ASSERT_FALSE(mod.getReading().has_value);
 }
 
 void test_begin_fails_on_short_read()
 {
-    MT6701Module mod(0x06, 240, 5);
+    MT6701Module mod(0x06, 240, 3, 5);
     MockWire::queueRead(0x12); // only one byte
 
     TEST_ASSERT_FALSE(mod.begin());
@@ -82,95 +93,74 @@ void test_begin_fails_on_short_read()
 
 void test_reports_value_under_report_pin()
 {
-    MT6701Module mod(0x06, 241, 10);
+    MT6701Module mod(0x06, 241, 3, 5);
     queueAngle(5000);
     mod.begin();
 
-    Reading r = scanUntilReading(mod, 5000, 3);
+    Reading r = mod.getReading();
     TEST_ASSERT_TRUE(r.has_value);
     TEST_ASSERT_EQUAL_INT16(5000, r.value);
     TEST_ASSERT_EQUAL_UINT8(241, r.pin);
     TEST_ASSERT_EQUAL(ModuleType::MT6701, r.type);
 }
 
-void test_rate_limit_follows_sensitivity()
+void test_filter_follows_movement_and_keeps_still()
 {
-    MT6701Module mod(0x06, 240, 5); // 6 scans minimum
+    MT6701Module mod(0x06, 240, 3, 5);
     queueAngle(100);
     mod.begin();
-    TEST_ASSERT_TRUE(scanUntilReading(mod, 100, 10).has_value);
+    mod.getReading();
 
-    for (uint8_t i = 0; i < 5; i++) {
-        queueAngle(9000);
-        mod.scan();
-        TEST_ASSERT_FALSE(mod.getReading().has_value);
-    }
-    queueAngle(9000);
-    mod.scan();
-    Reading r = mod.getReading();
-    TEST_ASSERT_TRUE(r.has_value);
-    TEST_ASSERT_EQUAL_INT16(9000, r.value);
-}
+    // +2 counts is inside the hysteresis: the value only lands after settling,
+    // then the input stays quiet until the keep-alive (500 ticks, ~2 s).
+    Reading r;
+    TEST_ASSERT_EQUAL_UINT16(1, run(mod, 102, 1000, &r));
+    TEST_ASSERT_TRUE(r.value >= 101 && r.value <= 102);
+    TEST_ASSERT_EQUAL_UINT16(1, run(mod, 102, 2010));
 
-void test_dead_zone_and_forced_send()
-{
-    MT6701Module mod(0x06, 240, 10);
-    queueAngle(100);
-    mod.begin();
-    TEST_ASSERT_TRUE(scanUntilReading(mod, 100, 3).has_value);
-
-    // +3 counts is inside the dead zone: nothing until the keep-alive is due.
-    for (uint16_t i = 0; i < 20; i++) {
-        g_now += 50;
-        queueAngle(103);
-        mod.scan();
-        TEST_ASSERT_FALSE(mod.getReading().has_value);
-    }
-    g_now += MT6701Module::KEEPALIVE_MS;
-    queueAngle(103);
-    mod.scan();
-    TEST_ASSERT_TRUE(mod.getReading().has_value);
-
-    queueAngle(107);
-    mod.scan();
-    TEST_ASSERT_TRUE(mod.getReading().has_value);
+    // At rest the resolution is fine = max(1, hysteresis / 2) counts.
+    TEST_ASSERT_TRUE(run(mod, 6000, 20, &r) > 0);
+    run(mod, 6000, 400, &r);
+    TEST_ASSERT_TRUE(r.value >= 5999 && r.value <= 6001);
 }
 
 void test_wrap_is_a_small_change()
 {
-    MT6701Module mod(0x06, 240, 10);
-    queueAngle(16382);
+    MT6701Module mod(0x06, 240, 3, 5);
+    queueAngle(16383);
     mod.begin();
-    TEST_ASSERT_TRUE(scanUntilReading(mod, 16382, 3).has_value);
+    TEST_ASSERT_TRUE(mod.getReading().has_value);
 
-    // 16382 -> 1 is 3 counts across the wrap: inside the dead zone.
-    queueAngle(1);
-    mod.scan();
-    TEST_ASSERT_FALSE(mod.getReading().has_value);
+    // Jitter across 16383 -> 0 is noise, not a turn.
+    uint16_t count = 0;
+    for (uint16_t i = 0; i < 400; i++) {
+        count += run(mod, (i & 1) ? 0 : 16383, 1);
+    }
+    TEST_ASSERT_EQUAL_UINT16(0, count);
 
-    queueAngle(5);
-    mod.scan();
-    Reading r = mod.getReading();
-    TEST_ASSERT_TRUE(r.has_value);
-    TEST_ASSERT_EQUAL_INT16(5, r.value);
+    // A real move across the wrap ends up near 20, never around 8192.
+    Reading r;
+    run(mod, 20, 400, &r);
+    TEST_ASSERT_TRUE(r.value >= 19 && r.value <= 21);
 }
 
-void test_failed_read_keeps_last_value()
+void test_failed_read_adds_no_sample()
 {
-    MT6701Module mod(0x06, 240, 10);
+    MT6701Module mod(0x06, 240, 3, 5);
     queueAngle(2000);
     mod.begin();
-    TEST_ASSERT_TRUE(scanUntilReading(mod, 2000, 3).has_value);
+    mod.getReading();
 
     MockWire::scheduleNacks(0x06, 1);
     mod.scan();
-    TEST_ASSERT_EQUAL_UINT16(2000, mod.getCurrentValue());
+    g_now += 10;
+    TEST_ASSERT_FALSE(mod.isLost());
     TEST_ASSERT_FALSE(mod.getReading().has_value);
 }
 
 void test_recovers_after_failed_begin()
 {
-    MT6701Module mod(0x06, 240, 10);
+    MT6701Module mod(0x06, 240, 3, 5);
     MockWire::scheduleNacks(0x06, 1);
     TEST_ASSERT_FALSE(mod.begin());
     TEST_ASSERT_TRUE(mod.isLost());
@@ -194,10 +184,11 @@ void test_recovers_after_failed_begin()
 
 void test_lost_sensor_goes_quiet()
 {
-    MT6701Module mod(0x06, 240, 10);
+    MT6701Module mod(0x06, 240, 3, 5);
     queueAngle(2000);
     mod.begin();
-    TEST_ASSERT_TRUE(scanUntilReading(mod, 2000, 3).has_value);
+    TEST_ASSERT_TRUE(mod.getReading().has_value);
+    run(mod, 2000, 100);
 
     // Two failures are a glitch: still not lost.
     MockWire::scheduleNacks(0x06, MT6701Module::LOST_AFTER - 1);
@@ -210,7 +201,7 @@ void test_lost_sensor_goes_quiet()
     TEST_ASSERT_TRUE(mod.isLost());
 
     // No keep-alive with the stale value, however long it stays lost.
-    for (uint16_t i = 0; i < 20; i++) {
+    for (uint16_t i = 0; i < 40; i++) {
         g_now += 250;
         MockWire::scheduleNacks(0x06, 1);
         mod.scan();
@@ -221,10 +212,11 @@ void test_lost_sensor_goes_quiet()
 
 void test_lost_sensor_retries_slowly_and_resends_at_once()
 {
-    MT6701Module mod(0x06, 240, 0); // slowest rate: 11 scans between sends
+    MT6701Module mod(0x06, 240, 64, 6); // heaviest filter
     queueAngle(3000);
     mod.begin();
-    TEST_ASSERT_TRUE(scanUntilReading(mod, 3000, 20).has_value);
+    TEST_ASSERT_TRUE(mod.getReading().has_value);
+    run(mod, 3000, 100);
 
     MockWire::scheduleNacks(0x06, MT6701Module::LOST_AFTER);
     for (uint8_t i = 0; i < MT6701Module::LOST_AFTER; i++) mod.scan();
@@ -235,11 +227,56 @@ void test_lost_sensor_retries_slowly_and_resends_at_once()
     TEST_ASSERT_EQUAL_UINT8(requests, MockWire::request_count);
 
     g_now += MT6701Module::RETRY_MS;
-    queueAngle(3001); // inside the dead zone, but it is sent: the host must see it is back
+    queueAngle(3001); // inside the hysteresis, but it is sent: the host must see it is back
     mod.scan();
     Reading r = mod.getReading();
     TEST_ASSERT_TRUE(r.has_value);
     TEST_ASSERT_EQUAL_INT16(3001, r.value);
+}
+
+void test_raw_stream()
+{
+    MT6701Module mod(0x06, 242, 3, 5);
+    queueAngle(16383);
+    mod.begin();
+    mod.getReading();
+
+    Reading raw;
+    run(mod, 16383, 20);
+    TEST_ASSERT_FALSE(mod.getRawSample(raw));
+
+    TEST_ASSERT_TRUE(mod.setRawStream(true));
+    uint16_t raws = 0;
+    for (uint16_t i = 0; i < 400; i++) {
+        queueAngle((i & 1) ? 0 : 16383);
+        mod.scan();
+        g_now++;
+        mod.getReading();
+        if (mod.getRawSample(raw)) raws++;
+    }
+    TEST_ASSERT_EQUAL_UINT16(100, raws);
+    TEST_ASSERT_EQUAL_UINT8(242, raw.pin);
+    TEST_ASSERT_EQUAL(ModuleType::MT6701, raw.type);
+    TEST_ASSERT_TRUE(raw.value == 0 || raw.value == 16383); // circular block average
+
+    // A lost sensor has no ticks, so no raw samples either.
+    MockWire::scheduleNacks(0x06, MT6701Module::LOST_AFTER);
+    for (uint8_t i = 0; i < MT6701Module::LOST_AFTER; i++) {
+        mod.scan();
+        g_now++;
+        mod.getRawSample(raw);
+    }
+    TEST_ASSERT_TRUE(mod.isLost());
+    for (uint8_t i = 0; i < 100; i++) {
+        mod.scan();
+        g_now++;
+        TEST_ASSERT_FALSE(mod.getRawSample(raw));
+    }
+
+    mod.setRawStream(false);
+    g_now += MT6701Module::RETRY_MS;
+    run(mod, 100, 50);
+    TEST_ASSERT_FALSE(mod.getRawSample(raw));
 }
 
 int main(int argc, char** argv)
@@ -250,12 +287,12 @@ int main(int argc, char** argv)
     RUN_TEST(test_begin_fails_when_sensor_nacks);
     RUN_TEST(test_begin_fails_on_short_read);
     RUN_TEST(test_reports_value_under_report_pin);
-    RUN_TEST(test_rate_limit_follows_sensitivity);
-    RUN_TEST(test_dead_zone_and_forced_send);
+    RUN_TEST(test_filter_follows_movement_and_keeps_still);
     RUN_TEST(test_wrap_is_a_small_change);
-    RUN_TEST(test_failed_read_keeps_last_value);
+    RUN_TEST(test_failed_read_adds_no_sample);
     RUN_TEST(test_recovers_after_failed_begin);
     RUN_TEST(test_lost_sensor_goes_quiet);
     RUN_TEST(test_lost_sensor_retries_slowly_and_resends_at_once);
+    RUN_TEST(test_raw_stream);
     return UNITY_END();
 }

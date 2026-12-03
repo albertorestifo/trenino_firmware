@@ -192,12 +192,13 @@ void test_configure_encode()
     cfg.part_number = 0;
     cfg.module_type = MODULE_TYPE_ANALOG;
     cfg.analog.pin = 0xA0; // A0
-    cfg.analog.sensitivity = 128;
+    cfg.analog.hysteresis = 12;
+    cfg.analog.smoothing = 6;
 
     uint8_t buffer[64];
     size_t size = cfg.encode(buffer, sizeof(buffer));
 
-    TEST_ASSERT_EQUAL(10, size);
+    TEST_ASSERT_EQUAL(11, size);
     TEST_ASSERT_EQUAL_UINT8(MESSAGE_TYPE_CONFIGURE, buffer[0]);
     TEST_ASSERT_EQUAL_UINT8(0x01, buffer[1]); // config_id byte 0 (LE)
     TEST_ASSERT_EQUAL_UINT8(0x00, buffer[2]); // config_id byte 1 (LE)
@@ -207,13 +208,14 @@ void test_configure_encode()
     TEST_ASSERT_EQUAL_UINT8(0, buffer[6]); // part_number
     TEST_ASSERT_EQUAL_UINT8(MODULE_TYPE_ANALOG, buffer[7]); // module_type
     TEST_ASSERT_EQUAL_UINT8(0xA0, buffer[8]); // pin
-    TEST_ASSERT_EQUAL_UINT8(128, buffer[9]); // sensitivity
+    TEST_ASSERT_EQUAL_UINT8(12, buffer[9]); // hysteresis
+    TEST_ASSERT_EQUAL_UINT8(6, buffer[10]); // smoothing
 }
 
 // Test Configure decoding for Analog
 void test_configure_decode()
 {
-    uint8_t buffer[] = { MESSAGE_TYPE_CONFIGURE, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, MODULE_TYPE_ANALOG, 0xA0, 0x80 };
+    uint8_t buffer[] = { MESSAGE_TYPE_CONFIGURE, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, MODULE_TYPE_ANALOG, 0xA0, 0x08, 0x02 };
 
     Configure cfg;
     bool result = cfg.decode(buffer, sizeof(buffer));
@@ -224,7 +226,38 @@ void test_configure_decode()
     TEST_ASSERT_EQUAL_UINT8(0, cfg.part_number);
     TEST_ASSERT_EQUAL_UINT8(MODULE_TYPE_ANALOG, cfg.module_type);
     TEST_ASSERT_EQUAL_UINT8(0xA0, cfg.analog.pin);
-    TEST_ASSERT_EQUAL_UINT8(0x80, cfg.analog.sensitivity);
+    TEST_ASSERT_EQUAL_UINT8(8, cfg.analog.hysteresis);
+    TEST_ASSERT_EQUAL_UINT8(2, cfg.analog.smoothing);
+}
+
+// Hosts before 3.5.0 send [pin][sensitivity]: the byte is ignored, defaults apply.
+void test_configure_decode_legacy_analog()
+{
+    uint8_t buffer[] = { MESSAGE_TYPE_CONFIGURE, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, MODULE_TYPE_ANALOG, 0xA0, 0x0A };
+
+    Configure cfg;
+    cfg.analog.hysteresis = 99;
+    cfg.analog.smoothing = 99;
+    TEST_ASSERT_TRUE(cfg.decode(buffer, sizeof(buffer)));
+    TEST_ASSERT_EQUAL_UINT8(0xA0, cfg.analog.pin);
+    TEST_ASSERT_EQUAL_UINT8(FILTER_DEFAULT_HYSTERESIS, cfg.analog.hysteresis);
+    TEST_ASSERT_EQUAL_UINT8(FILTER_DEFAULT_SMOOTHING, cfg.analog.smoothing);
+    TEST_ASSERT_EQUAL_UINT8(3, FILTER_DEFAULT_HYSTERESIS);
+    TEST_ASSERT_EQUAL_UINT8(5, FILTER_DEFAULT_SMOOTHING);
+
+    // One payload byte is too short.
+    TEST_ASSERT_FALSE(cfg.decode(buffer, sizeof(buffer) - 1));
+}
+
+void test_filter_config_validation()
+{
+    TEST_ASSERT_TRUE(isValidFilterConfig(1, 0));
+    TEST_ASSERT_TRUE(isValidFilterConfig(64, 6));
+    TEST_ASSERT_TRUE(isValidFilterConfig(3, 5));
+    TEST_ASSERT_FALSE(isValidFilterConfig(0, 5));
+    TEST_ASSERT_FALSE(isValidFilterConfig(65, 5));
+    TEST_ASSERT_FALSE(isValidFilterConfig(3, 7));
+    TEST_ASSERT_FALSE(isValidFilterConfig(255, 255));
 }
 
 // Test Configure decode with insufficient data
@@ -247,7 +280,8 @@ void test_configure_roundtrip()
     original.part_number = 2;
     original.module_type = MODULE_TYPE_ANALOG;
     original.analog.pin = 0xA1;
-    original.analog.sensitivity = 200;
+    original.analog.hysteresis = 64;
+    original.analog.smoothing = 0;
 
     uint8_t buffer[64];
     size_t size = original.encode(buffer, sizeof(buffer));
@@ -261,7 +295,8 @@ void test_configure_roundtrip()
     TEST_ASSERT_EQUAL_UINT8(original.part_number, decoded.part_number);
     TEST_ASSERT_EQUAL_UINT8(original.module_type, decoded.module_type);
     TEST_ASSERT_EQUAL_UINT8(original.analog.pin, decoded.analog.pin);
-    TEST_ASSERT_EQUAL_UINT8(original.analog.sensitivity, decoded.analog.sensitivity);
+    TEST_ASSERT_EQUAL_UINT8(original.analog.hysteresis, decoded.analog.hysteresis);
+    TEST_ASSERT_EQUAL_UINT8(original.analog.smoothing, decoded.analog.smoothing);
 }
 
 // Test Configure encoding for Button
@@ -508,7 +543,7 @@ void test_configure_decode_unknown_type()
 // Test Message decode for Configure (Analog)
 void test_message_decode_configure()
 {
-    uint8_t buffer[] = { MESSAGE_TYPE_CONFIGURE, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, MODULE_TYPE_ANALOG, 0xA0, 0x80 };
+    uint8_t buffer[] = { MESSAGE_TYPE_CONFIGURE, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, MODULE_TYPE_ANALOG, 0xA0, 0x04, 0x05 };
 
     Message msg;
     bool result = msg.decode(buffer, sizeof(buffer));
@@ -520,7 +555,8 @@ void test_message_decode_configure()
     TEST_ASSERT_EQUAL_UINT8(0, msg.configure.part_number);
     TEST_ASSERT_EQUAL_UINT8(MODULE_TYPE_ANALOG, msg.configure.module_type);
     TEST_ASSERT_EQUAL_UINT8(0xA0, msg.configure.analog.pin);
-    TEST_ASSERT_EQUAL_UINT8(0x80, msg.configure.analog.sensitivity);
+    TEST_ASSERT_EQUAL_UINT8(4, msg.configure.analog.hysteresis);
+    TEST_ASSERT_EQUAL_UINT8(5, msg.configure.analog.smoothing);
 }
 
 // Test Message decode for Configure (Button)
@@ -768,6 +804,8 @@ int main(int argc, char** argv)
     // Configure tests (Analog)
     RUN_TEST(test_configure_encode);
     RUN_TEST(test_configure_decode);
+    RUN_TEST(test_configure_decode_legacy_analog);
+    RUN_TEST(test_filter_config_validation);
     RUN_TEST(test_configure_decode_insufficient_data);
     RUN_TEST(test_configure_roundtrip);
 

@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.5.0] - 2026-12-03
+
+### Changed
+- **Analog inputs and MT6701 sensors are filtered; `sensitivity` is gone.** It only
+  set a gap of 1-11 unpaced loop passes between sends, so noise passed through. Each
+  input now takes a median of 3 raw samples (ADC only), averages them into 4 ms
+  ticks (circular for the MT6701), and runs an integer filter with two parameters:
+  `hysteresis` (1-64 counts) and `smoothing` (0-6). Movement is followed with about
+  16 ms of lag; at rest the value stays put. The keep-alive is now 500 ticks (about
+  2 s) and repeats the last sent value. The filter is bit-exact with the host's
+  reference, which chooses the parameters from a noise measurement.
+- Configure payloads: analog `[pin][hysteresis][smoothing]`, MT6701
+  `[i2c_address][pin][hysteresis][smoothing]`. The old payloads are still accepted
+  with the defaults (hysteresis 3, smoothing 5). Out-of-range values give
+  `ConfigurationError`.
+- EEPROM format 6. A format 5 configuration is converted on boot with the defaults
+  and keeps its config_id, so a controller keeps working after the update.
+
+### Added
+- `SetRawStream` (20) and `RawSample` (21): while a host keeps an input's raw stream
+  on, every 4 ms tick value is also sent unfiltered, for calibration. The stream turns
+  itself off 5 s after the last enable. Hosts gate it on version >= 3.5.0.
+
 ## [3.4.0] - 2026-11-24
 
 ### Added

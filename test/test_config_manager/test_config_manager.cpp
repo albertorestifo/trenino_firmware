@@ -49,10 +49,10 @@ void test_store_writes_version()
     ConfigManager::ModuleConfig modules[2];
     modules[0].module_type = Protocol::MODULE_TYPE_ANALOG;
     modules[0].analog.pin = 14;
-    modules[0].analog.sensitivity = 5;
     modules[1].module_type = Protocol::MODULE_TYPE_ANALOG;
     modules[1].analog.pin = 15;
-    modules[1].analog.sensitivity = 8;
+    modules[1].analog.hysteresis = 8;
+    modules[1].analog.smoothing = 6;
 
     uint32_t config_id = 12345;
 
@@ -86,7 +86,8 @@ void test_load_succeeds_with_matching_version()
     ConfigManager::ModuleConfig modules[1];
     modules[0].module_type = Protocol::MODULE_TYPE_ANALOG;
     modules[0].analog.pin = 14;
-    modules[0].analog.sensitivity = 5;
+    modules[0].analog.hysteresis = 12;
+    modules[0].analog.smoothing = 2;
 
     uint32_t config_id = 54321;
     ConfigManager::storeToEEPROM(config_id, modules, 1);
@@ -104,7 +105,12 @@ void test_load_succeeds_with_matching_version()
     TEST_ASSERT_EQUAL_UINT8(1, num_modules);
     TEST_ASSERT_EQUAL_UINT8(Protocol::MODULE_TYPE_ANALOG, loaded[0].module_type);
     TEST_ASSERT_EQUAL_UINT8(14, loaded[0].analog.pin);
-    TEST_ASSERT_EQUAL_UINT8(5, loaded[0].analog.sensitivity);
+    TEST_ASSERT_EQUAL_UINT8(12, loaded[0].analog.hysteresis);
+    TEST_ASSERT_EQUAL_UINT8(2, loaded[0].analog.smoothing);
+
+    // Format 6 analog record: [type][pin][hysteresis][smoothing]
+    const uint8_t expected[] = { Protocol::MODULE_TYPE_ANALOG, 14, 12, 2 };
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, &mock_eeprom_storage[ConfigManager::EEPROM_INPUTS_ADDR], sizeof(expected));
 }
 
 // Test that loadFromEEPROM fails and clears EEPROM with mismatched version
@@ -264,13 +270,14 @@ void test_mt6701_record_eeprom_roundtrip()
     modules[0].module_type = Protocol::MODULE_TYPE_MT6701;
     modules[0].mt6701.i2c_address = 0x46;
     modules[0].mt6701.pin = 241;
-    modules[0].mt6701.sensitivity = 6;
+    modules[0].mt6701.hysteresis = 24;
+    modules[0].mt6701.smoothing = 6;
     modules[1].module_type = Protocol::MODULE_TYPE_BUTTON;
     modules[1].button.pin = 9;
     modules[1].button.debounce = 3;
     ConfigManager::storeToEEPROM(78, modules, 2);
 
-    const uint8_t expected[] = { Protocol::MODULE_TYPE_MT6701, 0x46, 241, 6, Protocol::MODULE_TYPE_BUTTON, 9, 3 };
+    const uint8_t expected[] = { Protocol::MODULE_TYPE_MT6701, 0x46, 241, 24, 6, Protocol::MODULE_TYPE_BUTTON, 9, 3 };
     TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, &mock_eeprom_storage[ConfigManager::EEPROM_INPUTS_ADDR], sizeof(expected));
 
     TEST_ASSERT_TRUE(ConfigManager::loadFromEEPROM());
@@ -279,11 +286,163 @@ void test_mt6701_record_eeprom_roundtrip()
     TEST_ASSERT_EQUAL(2, count);
     TEST_ASSERT_EQUAL_UINT8(0x46, loaded[0].mt6701.i2c_address);
     TEST_ASSERT_EQUAL_UINT8(241, loaded[0].mt6701.pin);
-    TEST_ASSERT_EQUAL_UINT8(6, loaded[0].mt6701.sensitivity);
+    TEST_ASSERT_EQUAL_UINT8(24, loaded[0].mt6701.hysteresis);
+    TEST_ASSERT_EQUAL_UINT8(6, loaded[0].mt6701.smoothing);
     TEST_ASSERT_EQUAL_UINT8(9, loaded[1].button.pin);
 
     mock_eeprom_storage[ConfigManager::EEPROM_INPUTS_ADDR + 1] = 0x00; // bad address
     TEST_ASSERT_FALSE(ConfigManager::loadFromEEPROM());
+
+    ConfigManager::storeToEEPROM(78, modules, 2);
+    mock_eeprom_storage[ConfigManager::EEPROM_INPUTS_ADDR + 4] = 7; // smoothing out of range
+    TEST_ASSERT_FALSE(ConfigManager::loadFromEEPROM());
+}
+
+void test_load_rejects_bad_analog_filter_params()
+{
+    ConfigManager::ModuleConfig m;
+    m.analog.pin = 14;
+    ConfigManager::storeToEEPROM(5, &m, 1);
+    TEST_ASSERT_TRUE(ConfigManager::loadFromEEPROM());
+    mock_eeprom_storage[ConfigManager::EEPROM_INPUTS_ADDR + 2] = 0; // hysteresis 0
+    TEST_ASSERT_FALSE(ConfigManager::loadFromEEPROM());
+}
+
+// Writes a format 5 image: analog [pin][sensitivity], MT6701 [addr][pin][sensitivity].
+static void writeFormat5Image(uint32_t config_id)
+{
+    EEPROM.put(ConfigManager::EEPROM_MAGIC_ADDR, ConfigManager::EEPROM_MAGIC);
+    uint8_t version = 5;
+    EEPROM.put(ConfigManager::EEPROM_VERSION_ADDR, version);
+    EEPROM.put(ConfigManager::EEPROM_CONFIG_ID_ADDR, config_id);
+    uint8_t num_modules = 4;
+    EEPROM.put(ConfigManager::EEPROM_NUM_INPUTS_ADDR, num_modules);
+    const uint8_t records[] = {
+        Protocol::MODULE_TYPE_ANALOG, 14, 9,
+        Protocol::MODULE_TYPE_MT6701, 0x46, 241, 10,
+        Protocol::MODULE_TYPE_BUTTON, 7, 3,
+        Protocol::MODULE_TYPE_ANALOG, 15, 0,
+    };
+    for (size_t i = 0; i < sizeof(records); i++) {
+        mock_eeprom_storage[ConfigManager::EEPROM_INPUTS_ADDR + i] = records[i];
+    }
+}
+
+void test_format5_image_is_converted_in_place()
+{
+    writeFormat5Image(0xCAFE0005);
+
+    ConfigManager::init();
+    TEST_ASSERT_EQUAL_HEX32(0xCAFE0005, ConfigManager::getCurrentConfigId());
+    uint8_t count = 0;
+    const ConfigManager::ModuleConfig* loaded = ConfigManager::getCurrentConfig(count);
+    TEST_ASSERT_EQUAL_UINT8(4, count);
+    TEST_ASSERT_EQUAL_UINT8(Protocol::MODULE_TYPE_ANALOG, loaded[0].module_type);
+    TEST_ASSERT_EQUAL_UINT8(14, loaded[0].analog.pin);
+    TEST_ASSERT_EQUAL_UINT8(3, loaded[0].analog.hysteresis);
+    TEST_ASSERT_EQUAL_UINT8(5, loaded[0].analog.smoothing);
+    TEST_ASSERT_EQUAL_UINT8(0x46, loaded[1].mt6701.i2c_address);
+    TEST_ASSERT_EQUAL_UINT8(241, loaded[1].mt6701.pin);
+    TEST_ASSERT_EQUAL_UINT8(3, loaded[1].mt6701.hysteresis);
+    TEST_ASSERT_EQUAL_UINT8(5, loaded[1].mt6701.smoothing);
+    TEST_ASSERT_EQUAL_UINT8(7, loaded[2].button.pin);
+    TEST_ASSERT_EQUAL_UINT8(3, loaded[2].button.debounce);
+    TEST_ASSERT_EQUAL_UINT8(15, loaded[3].analog.pin);
+
+    // Rewritten as format 6 with the same config_id.
+    uint8_t version = 0;
+    EEPROM.get(ConfigManager::EEPROM_VERSION_ADDR, version);
+    TEST_ASSERT_EQUAL_UINT8(6, version);
+    TEST_ASSERT_EQUAL_UINT8(EEPROM_FORMAT_VERSION, version);
+    uint32_t magic = 0;
+    EEPROM.get(ConfigManager::EEPROM_MAGIC_ADDR, magic);
+    TEST_ASSERT_EQUAL_HEX32(ConfigManager::EEPROM_MAGIC, magic);
+    uint32_t stored_id = 0;
+    EEPROM.get(ConfigManager::EEPROM_CONFIG_ID_ADDR, stored_id);
+    TEST_ASSERT_EQUAL_HEX32(0xCAFE0005, stored_id);
+    const uint8_t expected[] = {
+        Protocol::MODULE_TYPE_ANALOG, 14, 3, 5,
+        Protocol::MODULE_TYPE_MT6701, 0x46, 241, 3, 5,
+        Protocol::MODULE_TYPE_BUTTON, 7, 3,
+        Protocol::MODULE_TYPE_ANALOG, 15, 3, 5,
+    };
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, &mock_eeprom_storage[ConfigManager::EEPROM_INPUTS_ADDR], sizeof(expected));
+
+    // The next boot reads it as format 6.
+    ConfigManager::init();
+    TEST_ASSERT_EQUAL_HEX32(0xCAFE0005, ConfigManager::getCurrentConfigId());
+    ConfigManager::getCurrentConfig(count);
+    TEST_ASSERT_EQUAL_UINT8(4, count);
+}
+
+void test_corrupt_format5_image_is_not_converted()
+{
+    writeFormat5Image(77);
+    mock_eeprom_storage[ConfigManager::EEPROM_INPUTS_ADDR + 4] = 0x00; // bad MT6701 address
+    TEST_ASSERT_FALSE(ConfigManager::loadFromEEPROM());
+    uint8_t version = 0;
+    EEPROM.get(ConfigManager::EEPROM_VERSION_ADDR, version);
+    TEST_ASSERT_EQUAL_UINT8(5, version);
+}
+
+void test_format4_image_is_invalidated()
+{
+    writeFormat5Image(77);
+    uint8_t version = 4;
+    EEPROM.put(ConfigManager::EEPROM_VERSION_ADDR, version);
+    TEST_ASSERT_FALSE(ConfigManager::loadFromEEPROM());
+    uint32_t magic = 1;
+    EEPROM.get(ConfigManager::EEPROM_MAGIC_ADDR, magic);
+    TEST_ASSERT_EQUAL_UINT32(0, magic);
+}
+
+static bool configureOne(const Protocol::Configure& cfg)
+{
+    ConfigManager::g_config_state.reset();
+    bool complete = false;
+    bool error = false;
+    ConfigManager::handleConfigure(cfg, complete, error);
+    return complete && !error;
+}
+
+void test_configure_validates_analog_filter_params()
+{
+    Protocol::Configure cfg;
+    cfg.config_id = 600; cfg.total_parts = 1; cfg.part_number = 0;
+    cfg.module_type = Protocol::MODULE_TYPE_ANALOG;
+    cfg.analog.pin = 14;
+
+    cfg.analog.hysteresis = 0; cfg.analog.smoothing = 5;
+    TEST_ASSERT_FALSE(configureOne(cfg));
+    cfg.analog.hysteresis = 65;
+    TEST_ASSERT_FALSE(configureOne(cfg));
+    cfg.analog.hysteresis = 3; cfg.analog.smoothing = 7;
+    TEST_ASSERT_FALSE(configureOne(cfg));
+
+    cfg.analog.hysteresis = 64; cfg.analog.smoothing = 6;
+    TEST_ASSERT_TRUE(configureOne(cfg));
+    uint8_t count = 0;
+    const ConfigManager::ModuleConfig* cur = ConfigManager::getCurrentConfig(count);
+    TEST_ASSERT_EQUAL_UINT8(64, cur[0].analog.hysteresis);
+    TEST_ASSERT_EQUAL_UINT8(6, cur[0].analog.smoothing);
+
+    cfg.analog.hysteresis = 1; cfg.analog.smoothing = 0;
+    TEST_ASSERT_TRUE(configureOne(cfg));
+}
+
+void test_legacy_analog_configure_stores_defaults()
+{
+    const uint8_t wire[] = { Protocol::MESSAGE_TYPE_CONFIGURE, 0x58, 0x02, 0, 0, 1, 0, Protocol::MODULE_TYPE_ANALOG, 14, 10 };
+    Protocol::Configure cfg;
+    TEST_ASSERT_TRUE(cfg.decode(wire, sizeof(wire)));
+    TEST_ASSERT_TRUE(configureOne(cfg));
+    TEST_ASSERT_TRUE(ConfigManager::loadFromEEPROM());
+    uint8_t count = 0;
+    const ConfigManager::ModuleConfig* cur = ConfigManager::getCurrentConfig(count);
+    TEST_ASSERT_EQUAL_UINT8(1, count);
+    TEST_ASSERT_EQUAL_UINT8(14, cur[0].analog.pin);
+    TEST_ASSERT_EQUAL_UINT8(3, cur[0].analog.hysteresis);
+    TEST_ASSERT_EQUAL_UINT8(5, cur[0].analog.smoothing);
 }
 
 void test_configure_rejects_invalid_mt6701_part()
@@ -292,14 +451,19 @@ void test_configure_rejects_invalid_mt6701_part()
     Protocol::Configure cfg;
     cfg.config_id = 301; cfg.total_parts = 1; cfg.part_number = 0;
     cfg.module_type = Protocol::MODULE_TYPE_MT6701;
-    cfg.mt6701.i2c_address = 0x06; cfg.mt6701.pin = 240; cfg.mt6701.sensitivity = 11;
+    cfg.mt6701.i2c_address = 0x06; cfg.mt6701.pin = 240; cfg.mt6701.hysteresis = 65; cfg.mt6701.smoothing = 5;
     bool complete = false;
     bool error = false;
     ConfigManager::handleConfigure(cfg, complete, error);
     TEST_ASSERT_TRUE(error);
 
     ConfigManager::g_config_state.reset();
-    cfg.config_id = 302; cfg.mt6701.sensitivity = 5;
+    cfg.config_id = 302; cfg.mt6701.hysteresis = 3; cfg.mt6701.smoothing = 7;
+    ConfigManager::handleConfigure(cfg, complete, error);
+    TEST_ASSERT_TRUE(error);
+
+    ConfigManager::g_config_state.reset();
+    cfg.config_id = 303; cfg.mt6701.smoothing = 5;
     ConfigManager::handleConfigure(cfg, complete, error);
     TEST_ASSERT_FALSE(error);
     TEST_ASSERT_TRUE(complete);
@@ -436,6 +600,12 @@ int main()
     RUN_TEST(test_shield_registration_bytes_are_left_alone);
     RUN_TEST(test_mt6701_record_eeprom_roundtrip);
     RUN_TEST(test_configure_rejects_invalid_mt6701_part);
+    RUN_TEST(test_load_rejects_bad_analog_filter_params);
+    RUN_TEST(test_format5_image_is_converted_in_place);
+    RUN_TEST(test_corrupt_format5_image_is_not_converted);
+    RUN_TEST(test_format4_image_is_invalidated);
+    RUN_TEST(test_configure_validates_analog_filter_params);
+    RUN_TEST(test_legacy_analog_configure_stores_defaults);
 
     return UNITY_END();
 }

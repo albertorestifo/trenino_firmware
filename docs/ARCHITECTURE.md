@@ -11,6 +11,7 @@ src/
 ├── module.h              # IModule interface, ModuleType enum, Reading struct
 ├── sensor_manager.h/cpp  # ModuleManager namespace, owns IModule registry
 ├── analog_sensor.h/cpp   # Analog input module
+├── analog_filter.h/cpp   # Sampler, filter core and raw stream for analog and MT6701 inputs
 ├── button_sensor.h/cpp   # Digital button module
 ├── matrix_sensor.h/cpp   # Button matrix module
 ├── ht16k33_module.h/cpp  # HT16K33 14-segment display module (I2C)
@@ -29,6 +30,7 @@ src/
 - `getModuleByPin(pin)` for hardware-pin modules
 - `getModuleByI2CAddress(addr)` for I2C modules
 - `getInitErrors(out, max)` — drained by `MessageHandler` after `applyConfiguration` to emit `ModuleError` messages
+- `getNextReading(r)` and `getNextRawSample(r)` — drained by `MessageHandler::update()` into `InputValue` and `RawSample` messages
 
 ## Data Flow
 
@@ -70,11 +72,34 @@ Host sends Configure messages (one per module)
 ```
 For each module:
     → scan() (read value, update state)
-    → getReading() — check if a value is ready to report
-    → If ready: send InputValue message
+Then, until none is left:
+    → getReading() — a value ready to report → InputValue
+Then, until none is left:
+    → getRawSample() — an unfiltered tick value (raw stream on) → RawSample
 ```
 
-Output-only modules (e.g. HT16K33) return an empty `Reading` and are never included in `InputValue` traffic.
+Output-only modules (e.g. HT16K33) return an empty `Reading` and are never included in `InputValue` traffic. Only analog and MT6701 inputs override `getRawSample()` and `setRawStream()`; `SetRawStream` reaches them by `getModuleByPin()`.
+
+### Analog Filtering
+
+`AnalogSensor` and `MT6701Module` each own an `AnalogFilter::AnalogChannel`, fed
+one sample per `scan()` with `millis()`:
+
+```
+raw sample
+    → Sampler: median of 3 (ADC only), 4 ms block average (circular for MT6701)
+    → tick value ──→ RawSample, while the raw stream is on (5 s auto-off)
+    → FilterCore: fast stage, hysteresis gate, slow smoothing, keep-alive
+    → InputValue, when the core sends
+```
+
+`analog_filter.*` has no Arduino calls, so the native tests drive it with
+their own clock. `FilterCore` must stay bit-exact with the host's reference
+(`reference_filter.py`); `test/test_analog_filter/filter_vectors.h` is generated
+from it and replayed by the tests. Per input the channel takes 36 bytes of RAM on
+AVR (no floats, no 64-bit maths). The filter parameters, hysteresis (1–64) and
+smoothing (0–6), come from `Configure` and are stored in EEPROM format 6; a
+format 5 image is converted on boot with the defaults (3, 5).
 
 ### Gauge Tick
 
@@ -128,7 +153,9 @@ measured on hardware yet.
 | MAX_GAUGES | 4 | Maximum gauge modules |
 | Gauge::TICK_HZ | 10000 | Gauge timer interrupt rate |
 | CONFIG_TIMEOUT | 5000ms | Configuration timeout |
-| DEAD_ZONE | 2 | ADC noise threshold |
+| AnalogFilter::TICK_MS | 4 | Sample block length of analog inputs |
+| AnalogFilter::KEEPALIVE_TICKS | 500 | Analog keep-alive (about 2 s) |
+| AnalogFilter::RAW_STREAM_MS | 5000 | Raw stream auto-off after the last enable |
 
 ## Adding New Module Types
 

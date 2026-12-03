@@ -28,6 +28,7 @@ void handleWriteSegments(const Protocol::WriteSegments& cmd);
 void handleSetModuleBrightness(const Protocol::SetModuleBrightness& cmd);
 void handleSetGaugePosition(const Protocol::SetGaugePosition& cmd);
 void handleZeroGauge(const Protocol::ZeroGauge& cmd);
+void handleSetRawStream(const Protocol::SetRawStream& cmd);
 
 // Internal helper - sends a message and notifies heartbeat manager
 // Template function to handle any protocol message type
@@ -39,6 +40,7 @@ void sendIdentityResponse(uint32_t request_id, uint32_t config_id);
 void sendConfigurationStored(uint32_t config_id);
 void sendConfigurationError(uint32_t config_id);
 void sendInputValue(const Modules::Reading& reading);
+void sendRawSample(const Modules::Reading& sample);
 void sendHeartbeat();
 void sendModuleError(uint8_t i2c_address, uint8_t error_code);
 

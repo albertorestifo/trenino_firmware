@@ -68,6 +68,8 @@ void onPacketReceived(const uint8_t* buffer, size_t size)
         handleSetGaugePosition(msg.set_gauge_position);
     } else if (msg.isZeroGauge()) {
         handleZeroGauge(msg.zero_gauge);
+    } else if (msg.isSetRawStream()) {
+        handleSetRawStream(msg.set_raw_stream);
     }
     // isLoadBLDCProfile() and isDeactivateBLDCProfile() are silently ignored
     // (wire-level messages kept for backwards compatibility with older hosts)
@@ -90,6 +92,11 @@ void update()
     Modules::Reading reading;
     while (ModuleManager::getNextReading(reading)) {
         sendInputValue(reading);
+    }
+
+    // Raw stream, in parallel with (never instead of) the filtered values
+    while (ModuleManager::getNextRawSample(reading)) {
+        sendRawSample(reading);
     }
 }
 
@@ -183,6 +190,13 @@ void handleZeroGauge(const Protocol::ZeroGauge& cmd)
     if (gauge != nullptr) gauge->zero();
 }
 
+void handleSetRawStream(const Protocol::SetRawStream& cmd)
+{
+    // Modules without a raw stream ignore it (IModule default).
+    Modules::IModule* module = ModuleManager::getModuleByPin(cmd.pin);
+    if (module != nullptr) module->setRawStream(cmd.enable != 0);
+}
+
 void sendIdentityResponse(uint32_t request_id, uint32_t config_id)
 {
     Protocol::IdentityResponse response;
@@ -218,6 +232,14 @@ void sendInputValue(const Modules::Reading& reading)
     input_value.value = reading.value;
 
     sendMessage(input_value);
+}
+
+void sendRawSample(const Modules::Reading& sample)
+{
+    Protocol::RawSample msg;
+    msg.pin = sample.pin;
+    msg.value = sample.value;
+    sendMessage(msg);
 }
 
 void sendModuleError(uint8_t i2c_address, uint8_t error_code)
