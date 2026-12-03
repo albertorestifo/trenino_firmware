@@ -377,13 +377,28 @@ void test_format5_image_is_converted_in_place()
 
 // A reset at any point of the conversion must leave either the old image (which
 // converts on the next boot), the finished one, or none: never a wrong
-// configuration under the same config_id.
+// configuration under the same config_id. Two analog inputs on pins 0 and 1
+// with sensitivity 5 are the bad case: half converted, their bytes read as a
+// valid analog input followed by a button.
 void test_interrupted_format5_conversion_never_loads_a_wrong_config()
 {
     bool finished = false;
     for (long budget = 0; budget < 200 && !finished; budget++) {
         setUp();
-        writeFormat5Image(0xCAFE0005);
+        EEPROM.put(ConfigManager::EEPROM_MAGIC_ADDR, ConfigManager::EEPROM_MAGIC);
+        uint8_t version = 5;
+        EEPROM.put(ConfigManager::EEPROM_VERSION_ADDR, version);
+        uint32_t config_id = 0xCAFE0005;
+        EEPROM.put(ConfigManager::EEPROM_CONFIG_ID_ADDR, config_id);
+        uint8_t num_modules = 2;
+        EEPROM.put(ConfigManager::EEPROM_NUM_INPUTS_ADDR, num_modules);
+        const uint8_t records[] = {
+            Protocol::MODULE_TYPE_ANALOG, 0, 5,
+            Protocol::MODULE_TYPE_ANALOG, 1, 5,
+        };
+        for (size_t i = 0; i < sizeof(records); i++) {
+            mock_eeprom_storage[ConfigManager::EEPROM_INPUTS_ADDR + i] = records[i];
+        }
 
         mock_eeprom_write_budget() = budget;
         ConfigManager::init(); // the reset happens somewhere in here
@@ -394,16 +409,13 @@ void test_interrupted_format5_conversion_never_loads_a_wrong_config()
         uint8_t count = 0;
         const ConfigManager::ModuleConfig* loaded = ConfigManager::getCurrentConfig(count);
         if (ConfigManager::getCurrentConfigId() == 0xCAFE0005) {
-            TEST_ASSERT_EQUAL_UINT8(4, count);
-            TEST_ASSERT_EQUAL_UINT8(Protocol::MODULE_TYPE_ANALOG, loaded[0].module_type);
-            TEST_ASSERT_EQUAL_UINT8(14, loaded[0].analog.pin);
-            TEST_ASSERT_EQUAL_UINT8(Protocol::MODULE_TYPE_MT6701, loaded[1].module_type);
-            TEST_ASSERT_EQUAL_UINT8(241, loaded[1].mt6701.pin);
-            TEST_ASSERT_EQUAL_UINT8(Protocol::MODULE_TYPE_BUTTON, loaded[2].module_type);
-            TEST_ASSERT_EQUAL_UINT8(7, loaded[2].button.pin);
-            TEST_ASSERT_EQUAL_UINT8(3, loaded[2].button.debounce);
-            TEST_ASSERT_EQUAL_UINT8(Protocol::MODULE_TYPE_ANALOG, loaded[3].module_type);
-            TEST_ASSERT_EQUAL_UINT8(15, loaded[3].analog.pin);
+            TEST_ASSERT_EQUAL_UINT8(2, count);
+            for (uint8_t i = 0; i < 2; i++) {
+                TEST_ASSERT_EQUAL_UINT8(Protocol::MODULE_TYPE_ANALOG, loaded[i].module_type);
+                TEST_ASSERT_EQUAL_UINT8(i, loaded[i].analog.pin);
+                TEST_ASSERT_EQUAL_UINT8(3, loaded[i].analog.hysteresis);
+                TEST_ASSERT_EQUAL_UINT8(5, loaded[i].analog.smoothing);
+            }
         } else {
             TEST_ASSERT_EQUAL_UINT8(0, count);
         }
