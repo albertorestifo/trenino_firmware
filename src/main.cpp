@@ -6,7 +6,7 @@
 #include <PacketSerial.h>
 
 // Global packet serial instance
-PacketSerial_<COBS> g_packet_serial;
+MessageHandler::PacketSerialT g_packet_serial;
 
 // Forward declaration for packet callback
 void onPacketReceived(const uint8_t* buffer, size_t size);

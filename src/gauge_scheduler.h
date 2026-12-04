@@ -16,8 +16,13 @@ namespace GaugeScheduler {
 bool add(Modules::GaugeModule* gauge);
 void remove(Modules::GaugeModule* gauge);
 
-// The timer interrupt body: ticks every registered gauge.
+// The timer interrupt body: ticks every registered gauge. When none of them
+// has anything left to do, it pauses itself (GaugeHal::pauseTick) until wake().
 GAUGE_IRAM void tick();
+
+// Restart a paused tick. Call with interrupts disabled (GaugeHal::Critical),
+// right after giving a gauge new work, so the interrupt cannot pause in between.
+void wake();
 
 // Pause and restart the tick around flash writes (ESP32 commit, Due IAP).
 // Nests. Needles hold still while suspended.

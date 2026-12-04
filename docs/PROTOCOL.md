@@ -129,7 +129,7 @@ An out-of-range `hysteresis` or `smoothing` gives `ConfigurationError`. The lega
 | Field | Description |
 |-------|-------------|
 | pin | Hardware pin number |
-| debounce | Debounce threshold (number of scan cycles, ~10ms each) |
+| debounce | Debounce threshold: consecutive differing reads before the state changes, one read per main-loop pass. The loop is not paced, so the time per count depends on the configured modules |
 
 **Matrix Payload (module_type = 2)**
 

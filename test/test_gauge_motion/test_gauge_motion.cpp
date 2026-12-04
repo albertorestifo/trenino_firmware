@@ -94,6 +94,10 @@ void test_speed_conversion()
 {
     TEST_ASSERT_EQUAL_UINT32(0x80000000UL, Gauge::speedToTick(5000)); // 0.5 steps/tick
     TEST_ASSERT_EQUAL_UINT32(0, Gauge::speedToTick(0));
+    // Same as the 64-bit (s << 32) / TICK_HZ it replaced, for every speed below TICK_HZ
+    for (uint32_t s = 0; s < Gauge::TICK_HZ; s++) {
+        TEST_ASSERT_EQUAL_UINT32((uint32_t)(((uint64_t)s << 32) / Gauge::TICK_HZ), Gauge::speedToTick(s));
+    }
 }
 
 void test_zero_sweep_length_rate_and_position()
