@@ -65,6 +65,19 @@ private:
     uint8_t sreg_;
 };
 
+// Mask and unmask the tick interrupt while the timer keeps counting, so a
+// board with every needle at rest spends no CPU on it. Both run with
+// interrupts disabled: pauseTick from the tick itself, wakeTick under Critical.
+inline void pauseTick()
+{
+    TIMSK1 &= (uint8_t)~_BV(OCIE1A);
+}
+
+inline void wakeTick()
+{
+    TIMSK1 |= _BV(OCIE1A);
+}
+
 #elif defined(GAUGE_HAL_SAM)
 
 struct FastPin {
@@ -89,6 +102,10 @@ public:
 private:
     uint32_t primask_;
 };
+
+// Due has CPU to spare: the tick keeps running while needles rest.
+inline void pauseTick() {}
+inline void wakeTick() {}
 
 #elif defined(GAUGE_HAL_ESP32)
 
@@ -124,6 +141,10 @@ public:
     ~Critical() { portEXIT_CRITICAL(&g_gauge_mux); }
 };
 
+// ESP32 has CPU to spare: the tick keeps running while needles rest.
+inline __attribute__((always_inline)) void pauseTick() {}
+inline __attribute__((always_inline)) void wakeTick() {}
+
 #else // native unit tests
 
 struct FastPin {
@@ -135,6 +156,7 @@ extern uint8_t g_mock_pin_level[MOCK_PINS];
 extern uint32_t g_mock_pin_writes[MOCK_PINS]; // rising and falling edges written
 extern bool g_mock_timer_running;
 extern uint32_t g_mock_timer_starts;
+extern bool g_mock_tick_paused; // set by pauseTick, cleared by wakeTick and startTimer
 extern uint32_t g_mock_delay_ms;
 void mockReset();
 
@@ -148,6 +170,16 @@ inline void write(const FastPin& p, bool high)
 
 class Critical {
 };
+
+inline void pauseTick()
+{
+    g_mock_tick_paused = true;
+}
+
+inline void wakeTick()
+{
+    g_mock_tick_paused = false;
+}
 
 #endif
 

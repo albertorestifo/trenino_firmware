@@ -100,7 +100,9 @@ private:
     State state_;
 };
 
-// Converts steps/s to Q32 steps per tick (exposed for tests).
-uint32_t speedToTick(uint32_t steps_per_second);
+// Converts steps/s to Q32 steps per tick (exposed for tests). Speeds at or
+// above TICK_HZ wrap, as they did with the 64-bit version; every gauge speed
+// limit is below it.
+uint32_t speedToTick(uint16_t steps_per_second);
 
 } // namespace Gauge

@@ -50,8 +50,10 @@ public:
     void zero();
     bool usesPin(uint8_t pin) const;
 
-    // Called from the timer interrupt only.
-    GAUGE_IRAM void tick();
+    // Called from the timer interrupt only. Returns false once the gauge has
+    // nothing left to do (at rest on its target, STEP low, DIR written), so
+    // the scheduler can pause the tick until setTarget or zero.
+    GAUGE_IRAM bool tick();
 
     const Gauge::Motion& motion() const { return motion_; }
     const Protocol::GaugeConfig& config() const { return config_; }

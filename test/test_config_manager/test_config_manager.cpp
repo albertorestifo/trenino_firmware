@@ -1,5 +1,6 @@
 // Define mock EEPROM storage first (before including EEPROM.h)
 #include <stdint.h>
+#include <string.h>
 uint8_t mock_eeprom_storage[1024];
 
 #include "../../src/device_info.h"
@@ -453,6 +454,115 @@ static bool configureOne(const Protocol::Configure& cfg)
     return complete && !error;
 }
 
+// One part of every module type, sent out of order with a repeat, must store
+// the exact byte layout of EEPROM format 6 and load back unchanged.
+static Protocol::Configure part(uint8_t n, uint8_t type)
+{
+    Protocol::Configure cfg;
+    cfg.config_id = 0x0A0B0C0D;
+    cfg.total_parts = 6;
+    cfg.part_number = n;
+    cfg.module_type = type;
+    return cfg;
+}
+
+void test_every_module_type_stores_exact_layout_and_loads_back()
+{
+    Protocol::Configure parts[6];
+    parts[0] = part(0, Protocol::MODULE_TYPE_ANALOG);
+    parts[0].analog.pin = 14; parts[0].analog.hysteresis = 9; parts[0].analog.smoothing = 4;
+    parts[1] = part(1, Protocol::MODULE_TYPE_BUTTON);
+    parts[1].button.pin = 2; parts[1].button.debounce = 7;
+    parts[2] = part(2, Protocol::MODULE_TYPE_MATRIX);
+    parts[2].matrix.num_row_pins = 2; parts[2].matrix.num_col_pins = 3;
+    for (uint8_t i = 0; i < 5; i++) parts[2].matrix.pins[i] = 20 + i;
+    parts[2].matrix.pins[5] = 99; // beyond the pin count: never stored
+    parts[3] = part(3, Protocol::MODULE_TYPE_HT16K33);
+    parts[3].ht16k33.i2c_address = 0x70; parts[3].ht16k33.brightness = 8; parts[3].ht16k33.num_digits = 4;
+    parts[4] = gaugePart(0x0A0B0C0D, 6, 4, 3);
+    parts[5] = part(5, Protocol::MODULE_TYPE_MT6701);
+    parts[5].mt6701.i2c_address = 0x06; parts[5].mt6701.pin = 40; parts[5].mt6701.hysteresis = 2; parts[5].mt6701.smoothing = 1;
+
+    ConfigManager::g_config_state.reset();
+    const uint8_t order[] = { 5, 2, 0, 2, 4, 1, 3 };
+    bool complete = false;
+    bool error = false;
+    for (uint8_t i = 0; i < sizeof(order); i++) {
+        TEST_ASSERT_FALSE(complete);
+        ConfigManager::handleConfigure(parts[order[i]], complete, error);
+        TEST_ASSERT_FALSE(error);
+    }
+    TEST_ASSERT_TRUE(complete);
+
+    const uint8_t expected[] = {
+        Protocol::MODULE_TYPE_ANALOG, 14, 9, 4,
+        Protocol::MODULE_TYPE_BUTTON, 2, 7,
+        Protocol::MODULE_TYPE_MATRIX, 2, 3, 20, 21, 22, 23, 24,
+        Protocol::MODULE_TYPE_HT16K33, 0x70, 8, 4,
+        Protocol::MODULE_TYPE_GAUGE, 0, 3, 4, 6, 0xFF, 0xC4, 0x0E, 0xA0, 0x0F, 0xCD, 0xAB, 1,
+        Protocol::MODULE_TYPE_MT6701, 0x06, 40, 2, 1,
+        0xFF, // untouched
+    };
+    TEST_ASSERT_EQUAL_UINT8(6, mock_eeprom_storage[ConfigManager::EEPROM_NUM_INPUTS_ADDR]);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, &mock_eeprom_storage[ConfigManager::EEPROM_INPUTS_ADDR], sizeof(expected));
+
+    // Reboot: the stored image must load back to the same configuration
+    ConfigManager::init();
+    uint8_t count = 0;
+    const ConfigManager::ModuleConfig* m = ConfigManager::getCurrentConfig(count);
+    TEST_ASSERT_EQUAL_UINT8(6, count);
+    TEST_ASSERT_EQUAL_HEX32(0x0A0B0C0D, ConfigManager::getCurrentConfigId());
+    TEST_ASSERT_EQUAL_UINT8(14, m[0].analog.pin);
+    TEST_ASSERT_EQUAL_UINT8(9, m[0].analog.hysteresis);
+    TEST_ASSERT_EQUAL_UINT8(4, m[0].analog.smoothing);
+    TEST_ASSERT_EQUAL_UINT8(2, m[1].button.pin);
+    TEST_ASSERT_EQUAL_UINT8(7, m[1].button.debounce);
+    TEST_ASSERT_EQUAL_UINT8(2, m[2].matrix.num_row_pins);
+    TEST_ASSERT_EQUAL_UINT8(3, m[2].matrix.num_col_pins);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(parts[2].matrix.pins, m[2].matrix.pins, 5);
+    TEST_ASSERT_EQUAL_UINT8(0x70, m[3].ht16k33.i2c_address);
+    TEST_ASSERT_EQUAL_UINT8(8, m[3].ht16k33.brightness);
+    TEST_ASSERT_EQUAL_UINT8(4, m[3].ht16k33.num_digits);
+    TEST_ASSERT_EQUAL_UINT8(Protocol::MODULE_TYPE_GAUGE, m[4].module_type);
+    TEST_ASSERT_EQUAL_UINT16(3780, m[4].gauge.travel);
+    TEST_ASSERT_EQUAL_UINT16(0xABCD, m[4].gauge.acceleration);
+    TEST_ASSERT_EQUAL_UINT8(0x06, m[5].mt6701.i2c_address);
+    TEST_ASSERT_EQUAL_UINT8(40, m[5].mt6701.pin);
+    TEST_ASSERT_EQUAL_UINT8(2, m[5].mt6701.hysteresis);
+    TEST_ASSERT_EQUAL_UINT8(1, m[5].mt6701.smoothing);
+}
+
+// A part rejected mid-way leaves the stored configuration intact
+void test_rejected_configure_keeps_stored_configuration()
+{
+    ConfigManager::g_config_state.reset();
+    Protocol::Configure ok = part(0, Protocol::MODULE_TYPE_BUTTON);
+    ok.total_parts = 1; ok.config_id = 11; ok.button.pin = 5; ok.button.debounce = 3;
+    TEST_ASSERT_TRUE(configureOne(ok));
+    uint8_t before[64];
+    memcpy(before, mock_eeprom_storage, sizeof(before));
+
+    Protocol::Configure first = part(0, Protocol::MODULE_TYPE_ANALOG);
+    first.config_id = 12; first.total_parts = 2; first.analog.pin = 1;
+    Protocol::Configure bad = part(1, Protocol::MODULE_TYPE_ANALOG);
+    bad.config_id = 12; bad.total_parts = 2; bad.analog.hysteresis = 0;
+    bool complete = false, error = false;
+    ConfigManager::handleConfigure(first, complete, error);
+    TEST_ASSERT_FALSE(error);
+    ConfigManager::handleConfigure(bad, complete, error);
+    TEST_ASSERT_TRUE(error);
+    TEST_ASSERT_FALSE(complete);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(before, mock_eeprom_storage, sizeof(before));
+    TEST_ASSERT_EQUAL_UINT32(11, ConfigManager::getCurrentConfigId());
+
+    ConfigManager::init(); // reboot restores it in RAM too
+    uint8_t count = 0;
+    const ConfigManager::ModuleConfig* m = ConfigManager::getCurrentConfig(count);
+    TEST_ASSERT_EQUAL_UINT8(1, count);
+    TEST_ASSERT_EQUAL_UINT8(Protocol::MODULE_TYPE_BUTTON, m[0].module_type);
+    TEST_ASSERT_EQUAL_UINT8(5, m[0].button.pin);
+}
+
 void test_configure_validates_analog_filter_params()
 {
     Protocol::Configure cfg;
@@ -655,6 +765,8 @@ int main()
     RUN_TEST(test_format4_image_is_invalidated);
     RUN_TEST(test_configure_validates_analog_filter_params);
     RUN_TEST(test_legacy_analog_configure_stores_defaults);
+    RUN_TEST(test_every_module_type_stores_exact_layout_and_loads_back);
+    RUN_TEST(test_rejected_configure_keeps_stored_configuration);
 
     return UNITY_END();
 }
