@@ -1,11 +1,52 @@
 #include "gauge_motion.h"
-#include <math.h>
 
 namespace Gauge {
 
-uint32_t speedToTick(uint32_t steps_per_second)
+namespace {
+
+// floor((n << 32) / d) with 32-bit divisions only, one byte of quotient per
+// round. Each round shifts a remainder below d left by 8, so d < 2^24.
+// AVR has no 64-bit divide or hardware float: this replaces __udivmod64 and
+// the float library (about 900 bytes of flash).
+uint32_t shl32Div(uint16_t n, uint32_t d)
 {
-    return (uint32_t)(((uint64_t)steps_per_second << 32) / TICK_HZ);
+    uint32_t q = 0;
+    uint32_t r = n;
+    for (uint8_t i = 0; i < 4; i++) {
+        r <<= 8;
+        q = (q << 8) | (r / d);
+        r %= d;
+    }
+    return q;
+}
+
+// floor(sqrt(v)), bit by bit
+uint16_t isqrt32(uint32_t v)
+{
+    uint32_t r = 0;
+    uint32_t bit = 1UL << 30;
+    while (bit > v) bit >>= 2;
+    while (bit != 0) {
+        if (v >= r + bit) {
+            v -= r + bit;
+            r = (r >> 1) + bit;
+        } else {
+            r >>= 1;
+        }
+        bit >>= 2;
+    }
+    return (uint16_t)r;
+}
+
+static_assert(TICK_HZ < (1UL << 24), "shl32Div needs d < 2^24");
+static_assert((TICK_HZ * TICK_HZ) % 256 == 0 && (TICK_HZ * TICK_HZ) / 256 < (1UL << 24),
+    "a_tick_ divides by TICK_HZ^2 in two steps: /(TICK_HZ^2/256), then /256");
+
+} // namespace
+
+uint32_t speedToTick(uint16_t steps_per_second)
+{
+    return shl32Div(steps_per_second, TICK_HZ);
 }
 
 Motion::Motion()
@@ -42,11 +83,12 @@ void Motion::configure(uint16_t travel, uint16_t max_speed, uint16_t acceleratio
     v_settle_ = speedToTick(settle_speed < max_speed ? settle_speed : max_speed);
     if (v_zero_ == 0) v_zero_ = 1;
     if (v_settle_ == 0) v_settle_ = 1;
-    a_tick_ = (uint32_t)(((uint64_t)acceleration << 32) / ((uint64_t)TICK_HZ * TICK_HZ));
+    // floor((acceleration << 32) / TICK_HZ^2): floor(floor(x / a) / b) is floor(x / ab)
+    a_tick_ = shl32Div(acceleration, (TICK_HZ * TICK_HZ) / 256) >> 8;
     if (a_tick_ == 0) a_tick_ = 1;
 
     // Speed reached after one step from rest under constant acceleration.
-    uint32_t start = (uint32_t)sqrt(2.0 * acceleration);
+    uint16_t start = isqrt32(2UL * acceleration);
     v_min_ = speedToTick(start);
     if (v_min_ == 0) v_min_ = 1;
     if (v_min_ > v_max_) v_min_ = v_max_;

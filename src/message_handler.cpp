@@ -2,7 +2,6 @@
 #include "config_manager.h"
 #include "gauge_module.h"
 #include "gauge_scheduler.h"
-#include "heartbeat.h"
 #include "ht16k33_module.h"
 #include "output_manager.h"
 #include "sensor_manager.h"
@@ -10,12 +9,13 @@
 namespace MessageHandler {
 
 // Global packet serial instance
-static PacketSerial_<COBS>* g_packet_serial = nullptr;
+static PacketSerialT* g_packet_serial = nullptr;
 
-// Heartbeat manager
-static Heartbeat::HeartbeatManager* g_heartbeat_manager = nullptr;
+// When the last message went out. A heartbeat is due only after
+// HEARTBEAT_INTERVAL_MS of silence, so any message counts as one.
+static unsigned long g_last_sent_ms = 0;
 
-// Template implementation - sends any protocol message and notifies heartbeat
+// Sends any protocol message and restarts the heartbeat interval
 template <typename T>
 void sendMessage(const T& message)
 {
@@ -23,25 +23,19 @@ void sendMessage(const T& message)
         return;
     }
 
-    uint8_t buffer[128];
+    uint8_t buffer[TX_BUFFER_SIZE];
     size_t encoded_size = message.encode(buffer, sizeof(buffer));
 
     if (encoded_size > 0) {
         g_packet_serial->send(buffer, encoded_size);
-
-        // Notify heartbeat manager if initialized
-        if (g_heartbeat_manager) {
-            g_heartbeat_manager->notifyMessageSent(millis());
-        }
+        g_last_sent_ms = millis();
     }
 }
 
-void init(PacketSerial_<COBS>* serial)
+void init(PacketSerialT* serial)
 {
     g_packet_serial = serial;
-
-    // Initialize heartbeat manager with 2 second interval and callback
-    g_heartbeat_manager = new Heartbeat::HeartbeatManager(HEARTBEAT_INTERVAL_MS, sendHeartbeat);
+    g_last_sent_ms = millis();
 }
 
 void onPacketReceived(const uint8_t* buffer, size_t size)
@@ -77,8 +71,10 @@ void onPacketReceived(const uint8_t* buffer, size_t size)
 
 void update()
 {
-    // Update heartbeat manager (automatically sends heartbeat if needed)
-    g_heartbeat_manager->update(millis());
+    // Keep-alive after HEARTBEAT_INTERVAL_MS without any message
+    if (millis() - g_last_sent_ms >= HEARTBEAT_INTERVAL_MS) {
+        sendHeartbeat();
+    }
 
     // Check for configuration timeout
     if (ConfigManager::checkTimeout()) {
@@ -267,22 +263,7 @@ void sendModuleError(uint8_t i2c_address, uint8_t error_code)
 
 void sendHeartbeat()
 {
-    Protocol::Heartbeat heartbeat;
-
-    // Use sendMessage template, but DON'T notify heartbeat manager
-    // (heartbeat sends are already tracked by HeartbeatManager)
-    if (!g_packet_serial) {
-        return;
-    }
-
-    uint8_t buffer[128];
-    size_t encoded_size = heartbeat.encode(buffer, sizeof(buffer));
-
-    if (encoded_size > 0) {
-        g_packet_serial->send(buffer, encoded_size);
-        // Note: We don't call notifyMessageSent here because the heartbeat
-        // manager already knows it sent a heartbeat via its callback
-    }
+    sendMessage(Protocol::Heartbeat());
 }
 
 } // namespace MessageHandler

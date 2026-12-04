@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **InputFault (message 22).** An analog input with nothing on its pin (signal
+  wire off) is found by a probe every 100 ms and reported as open; an MT6701
+  that stops answering is reported as not responding, and both report when they
+  work again. A faulty input sends no values. Active faults repeat every 2 s.
+  See docs/PROTOCOL.md.
+
+### Fixed
+- **Flashing a Pro Micro no longer needs the reset button.** Its bootloader looks
+  for the reset key at RAM address 0x0800, which the inputs' memory covered once
+  enough of them were configured, so the app's reset into the bootloader
+  restarted the firmware instead. That address is now kept free, and the firmware
+  finishes the reset itself.
+- Running out of memory while applying a configuration no longer crashes the
+  board: the module is skipped and reported as a ModuleError.
+
+### Changed
+- **Leaner firmware on the small boards.** On the Uno and Nano, flash drops from
+  22928 to 20486 bytes and static RAM from 1244 to 854 bytes; on the Pro Micro,
+  Leonardo and Micro, flash drops from 25010 to 22584 bytes (87% to 79% full) and
+  RAM from 1207 to 817 bytes. The worst-case stack is about 300 bytes smaller, so
+  more modules fit before the stack meets the heap.
+  - Receive buffer 256 to 64 bytes, send buffer 128 to 16 bytes. Both are checked
+    against the largest messages by a test.
+  - The current configuration shares the Configure staging array instead of
+    keeping a second copy. After a Configure that started and then failed or
+    timed out, it reports no modules (the id is kept) until the next one
+    completes or the device restarts; the modules already running are unaffected.
+  - The heartbeat is a timestamp instead of a heap object.
+  - Gauge setup uses 32-bit integer maths instead of 64-bit division and float
+    `sqrt`, with identical results.
+  - EEPROM records are written and read by one byte loop; the layout is unchanged.
+  - AVR builds set `TWI_BUFFER_LENGTH=18` (the longest I2C write is 17 bytes).
+- **The gauge interrupt pauses while every needle is at rest** (AVR). It ran at
+  10 kHz whenever a gauge was configured, costing roughly 10% of the CPU with one
+  gauge and more with several, even with nothing moving. It now masks itself once
+  no gauge has work left and is unmasked by the next `SetGaugePosition` or
+  `ZeroGauge`.
+
 ## [3.5.0] - 2026-12-03
 
 ### Changed

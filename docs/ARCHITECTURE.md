@@ -22,7 +22,6 @@ src/
 ├── gauge_hal.h           # FastPin writes, critical section, timer start/stop per board
 ├── gauge_hal_*.cpp       # avr (Timer1), sam (TC1 ch0), esp32 (timer 0), native (test mock)
 ├── output_manager.h/cpp  # Direct GPIO output pin control
-├── heartbeat.h/cpp       # Periodic keep-alive
 └── device_info.h         # Version + EEPROM format version
 ```
 
@@ -49,9 +48,8 @@ Modules are created with `new (std::nothrow)`: on AVR a plain `new` that runs ou
 ```
 loop() {
     PacketSerial.update()     // Process incoming messages
-    MessageHandler.update()   // Check timeouts, scan modules, send readings
-    delay(1)                  // 1 ms tick
-}
+    MessageHandler.update()   // Heartbeat, timeouts, scan modules, send readings
+}                             // not paced: runs as fast as the work allows
 ```
 
 ### Message Handling
@@ -60,11 +58,19 @@ loop() {
 Packet received → Decode → Route to handler → Send response
 ```
 
+PacketSerial keeps one received frame in a 64-byte buffer (`RX_BUFFER_SIZE`;
+the largest host message, a matrix `Configure`, is 28 bytes framed) and decodes
+it into a stack array of the same length. Replies are encoded into a 16-byte
+stack buffer (`TX_BUFFER_SIZE`; the largest is `IdentityResponse`, 12 bytes).
+`test_message_buffers` checks both. A `Heartbeat` goes out after 2 s without
+any other message.
+
 ### Configuration Flow
 
 ```
 Host sends Configure messages (one per module)
-    → Accumulate parts in RAM
+    → Accumulate parts in RAM (the same array holds the current configuration,
+      so it is read right after boot or a completed Configure, never later)
     → On complete: store to EEPROM, apply to modules
     → On timeout (5s): discard and send ConfigurationError
     → After apply: drain init errors, send ModuleError for each failed I2C module
@@ -103,7 +109,7 @@ raw sample
 `analog_filter.*` has no Arduino calls, so the native tests drive it with
 their own clock. `FilterCore` must stay bit-exact with the host's reference
 (`reference_filter.py`); `test/test_analog_filter/filter_vectors.h` is generated
-from it and replayed by the tests. Per input the channel takes 36 bytes of RAM on
+from it and replayed by the tests. Per input the channel takes 38 bytes of RAM on
 AVR (no floats, no 64-bit maths). The filter parameters, hysteresis (1–64) and
 smoothing (0–6), come from `Configure` and are stored in EEPROM format 6; a
 format 5 image is converted on boot with the defaults (3, 5).
@@ -147,7 +153,7 @@ Rules the gauge code relies on:
 | Mega 2560 | 8 KB | 4 |
 | Due, ESP32 | plenty | 4, VID6606 only |
 
-Each gauge also allocates about 60 bytes on AVR when configured. Gauges use Timer1
+Each gauge also allocates about 80 bytes on AVR when configured (78 plus the allocator header). Gauges use Timer1
 on AVR, which removes PWM from its pins while a gauge runs. The four-gauge limit
 (`Protocol::MAX_GAUGES`) is set by the interrupt's time budget, which hasn't been
 measured on hardware yet.

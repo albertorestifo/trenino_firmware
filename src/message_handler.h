@@ -14,8 +14,20 @@ constexpr unsigned long HEARTBEAT_INTERVAL_MS = 2000;
 // Active input faults are sent again this often (see update()).
 constexpr uint16_t FAULT_REPEAT_MS = 2000;
 
+// Receive buffer for one COBS frame. The largest message the host sends is a
+// matrix Configure (26 bytes decoded, 28 framed), so 64 leaves headroom while
+// sparing 192 bytes of RAM over the library default of 256. PacketSerial also
+// decodes into a stack array as long as the frame, so this bounds that too.
+constexpr size_t RX_BUFFER_SIZE = 64;
+using PacketSerialT = PacketSerial_<COBS, 0, RX_BUFFER_SIZE>;
+
+// Encode buffer for one outgoing message. The largest is IdentityResponse
+// (12 bytes); every encoder returns 0 rather than overrun, so a message that
+// outgrows this is dropped, never truncated.
+constexpr size_t TX_BUFFER_SIZE = 16;
+
 // Initialize message handler
-void init(PacketSerial_<COBS>* serial);
+void init(PacketSerialT* serial);
 
 // Main packet received callback
 void onPacketReceived(const uint8_t* buffer, size_t size);
@@ -33,7 +45,7 @@ void handleSetGaugePosition(const Protocol::SetGaugePosition& cmd);
 void handleZeroGauge(const Protocol::ZeroGauge& cmd);
 void handleSetRawStream(const Protocol::SetRawStream& cmd);
 
-// Internal helper - sends a message and notifies heartbeat manager
+// Internal helper - sends a message and restarts the heartbeat interval
 // Template function to handle any protocol message type
 template <typename T>
 void sendMessage(const T& message);

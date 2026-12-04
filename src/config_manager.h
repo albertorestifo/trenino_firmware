@@ -159,13 +159,33 @@ inline bool gaugePinsConflict(const ModuleConfig* modules, uint8_t count)
     return false;
 }
 
+// Length of a module's payload when it is all uint8_t fields, which are then
+// copied and stored in declaration order. Gauges have uint16_t fields and are
+// handled field by field. The matrix pin count must already be validated.
+inline uint8_t bytePayloadLen(uint8_t module_type, uint8_t matrix_rows, uint8_t matrix_cols)
+{
+    switch (module_type) {
+    case Protocol::MODULE_TYPE_BUTTON: return 2; // pin, debounce
+    case Protocol::MODULE_TYPE_MATRIX: return 2 + matrix_rows + matrix_cols; // counts, pins
+    case Protocol::MODULE_TYPE_MT6701: return 4; // address, pin, hysteresis, smoothing
+    case Protocol::MODULE_TYPE_ANALOG: return 3; // pin, hysteresis, smoothing
+    case Protocol::MODULE_TYPE_HT16K33: return 3; // address, brightness, digits
+    default: return 0;
+    }
+}
+
+static_assert(MAX_MODULES <= 8, "ConfigState::parts_received is an 8-bit mask");
+
 // Configuration state
 class ConfigState {
 private:
     uint32_t config_id;
     uint8_t total_parts;
     uint8_t received_parts;
-    bool parts_received[MAX_MODULES]; // Track which parts we've received
+    uint8_t parts_received; // bit i: part i received
+    // Staging area for a Configure in progress. Once one completes, or a
+    // stored one loads at boot, it holds the current configuration too (see
+    // getCurrentConfig), so the firmware keeps one copy instead of two.
     ModuleConfig modules[MAX_MODULES];
     unsigned long start_time; // When we started receiving this configuration
     bool active; // Is there an active configuration being received?
@@ -175,12 +195,10 @@ public:
         : config_id(0)
         , total_parts(0)
         , received_parts(0)
+        , parts_received(0)
         , start_time(0)
         , active(false)
     {
-        for (uint8_t i = 0; i < MAX_MODULES; i++) {
-            parts_received[i] = false;
-        }
     }
 
     // Start a new configuration
@@ -191,11 +209,9 @@ public:
         received_parts = 0;
         start_time = millis();
         active = true;
-
-        for (uint8_t i = 0; i < MAX_MODULES; i++) {
-            parts_received[i] = false;
-            modules[i] = ModuleConfig();
-        }
+        parts_received = 0;
+        // No need to clear modules: a configuration completes only once every
+        // part below total has been written by addPart.
     }
 
     // Add a configuration part from a Configure message
@@ -205,62 +221,45 @@ public:
             return false;
         }
 
-        // Store the input configuration based on type
-        modules[cfg.part_number].module_type = cfg.module_type;
-
+        ModuleConfig& m = modules[cfg.part_number];
         switch (cfg.module_type) {
         case Protocol::MODULE_TYPE_ANALOG:
-            if (!Protocol::isValidFilterConfig(cfg.analog.hysteresis, cfg.analog.smoothing)) {
-                return false;
-            }
-            modules[cfg.part_number].analog.pin = cfg.analog.pin;
-            modules[cfg.part_number].analog.hysteresis = cfg.analog.hysteresis;
-            modules[cfg.part_number].analog.smoothing = cfg.analog.smoothing;
+            if (!Protocol::isValidFilterConfig(cfg.analog.hysteresis, cfg.analog.smoothing)) return false;
             break;
-
-        case Protocol::MODULE_TYPE_BUTTON:
-            modules[cfg.part_number].button.pin = cfg.button.pin;
-            modules[cfg.part_number].button.debounce = cfg.button.debounce;
-            break;
-
-        case Protocol::MODULE_TYPE_MATRIX:
-            modules[cfg.part_number].matrix.num_row_pins = cfg.matrix.num_row_pins;
-            modules[cfg.part_number].matrix.num_col_pins = cfg.matrix.num_col_pins;
-            for (uint8_t i = 0; i < cfg.matrix.num_row_pins + cfg.matrix.num_col_pins; i++) {
-                modules[cfg.part_number].matrix.pins[i] = cfg.matrix.pins[i];
-            }
-            break;
-
-        case Protocol::MODULE_TYPE_HT16K33:
-            modules[cfg.part_number].ht16k33.i2c_address = cfg.ht16k33.i2c_address;
-            modules[cfg.part_number].ht16k33.brightness = cfg.ht16k33.brightness;
-            modules[cfg.part_number].ht16k33.num_digits = cfg.ht16k33.num_digits;
-            break;
-
-        case Protocol::MODULE_TYPE_GAUGE:
-            if (!isUsableGauge(cfg.gauge)) {
-                return false;
-            }
-            modules[cfg.part_number].gauge = cfg.gauge;
-            break;
-
         case Protocol::MODULE_TYPE_MT6701:
-            if (!Protocol::isValidMT6701Config(cfg.mt6701.i2c_address, cfg.mt6701.hysteresis, cfg.mt6701.smoothing)) {
-                return false;
-            }
-            modules[cfg.part_number].mt6701.i2c_address = cfg.mt6701.i2c_address;
-            modules[cfg.part_number].mt6701.pin = cfg.mt6701.pin;
-            modules[cfg.part_number].mt6701.hysteresis = cfg.mt6701.hysteresis;
-            modules[cfg.part_number].mt6701.smoothing = cfg.mt6701.smoothing;
+            if (!Protocol::isValidMT6701Config(cfg.mt6701.i2c_address, cfg.mt6701.hysteresis, cfg.mt6701.smoothing)) return false;
             break;
-
+        case Protocol::MODULE_TYPE_MATRIX:
+            if ((uint16_t)cfg.matrix.num_row_pins + cfg.matrix.num_col_pins > MAX_MATRIX_PINS) return false;
+            break;
+        case Protocol::MODULE_TYPE_BUTTON:
+        case Protocol::MODULE_TYPE_HT16K33:
+            break;
+        case Protocol::MODULE_TYPE_GAUGE:
+            if (!isUsableGauge(cfg.gauge)) return false;
+            m.module_type = cfg.module_type;
+            m.gauge = cfg.gauge;
+            break;
         default:
             return false; // Unknown input type
         }
 
+        if (cfg.module_type != Protocol::MODULE_TYPE_GAUGE) {
+            // All-byte payloads: same field order in Configure and ModuleConfig
+            m.module_type = cfg.module_type;
+            // Through the matrix member, the largest all-byte one (18 bytes),
+            // so the walk stays inside one object.
+            const uint8_t* src = &cfg.matrix.num_row_pins;
+            uint8_t* dst = &m.matrix.num_row_pins;
+            for (uint8_t n = bytePayloadLen(cfg.module_type, cfg.matrix.num_row_pins, cfg.matrix.num_col_pins); n > 0; n--) {
+                *dst++ = *src++;
+            }
+        }
+
         // Mark this part as received
-        if (!parts_received[cfg.part_number]) {
-            parts_received[cfg.part_number] = true;
+        uint8_t bit = (uint8_t)(1u << cfg.part_number);
+        if (!(parts_received & bit)) {
+            parts_received |= bit;
             received_parts++;
         }
 
@@ -287,6 +286,11 @@ public:
 
     // Get the modules
     const ModuleConfig* getModules() const
+    {
+        return modules;
+    }
+
+    ModuleConfig* getModules()
     {
         return modules;
     }
@@ -341,7 +345,10 @@ bool loadFromEEPROM();
 // Get current configuration ID
 uint32_t getCurrentConfigId();
 
-// Get current configuration
+// Get current configuration. It shares storage with the Configure staging
+// area, so once a multi-part Configure starts it reports no modules until one
+// completes (or the next boot loads EEPROM). Read it right after boot or right
+// after a Configure completes, as callers do now. getCurrentConfigId is kept.
 const ModuleConfig* getCurrentConfig(uint8_t& num_modules);
 
 } // namespace ConfigManager
