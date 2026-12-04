@@ -39,22 +39,31 @@ private:
 };
 
 // Tells a potentiometer (or other low-impedance source) on an analog pin from
-// a pin with nothing on it, from periodic probes. Each probe gives two
+// a pin with nothing on it, from periodic probes. Each probe gives three
 // readings of the pin (AnalogSensor does the measuring):
+//   before     - the normal sample taken just before the probe;
 //   discharged - right after the ADC's sample-and-hold capacitor was emptied
-//                through its 0 V channel, which drags a floating pin down;
+//                through its 0 V channel, which drags a bare floating pin down;
 //   pulled     - with the pin's internal pull-up on.
-// A wired pot holds its voltage against both: its source resistance is at
-// most a quarter of its track (2.5k for 10k), so the pull-up (20-50k) moves it
-// by under about 120 counts. A pin with nothing on it is pulled to the top
-// rail, far from where the discharge left it.
+// The pull-up (20-50k) moves a wired pot by a fraction of its distance to the
+// top rail: its source resistance is at most a quarter of its track (25k for
+// a 100k pot), so it never lifts a pot reading 870 or less to the rail. A pin
+// with nothing on it is pulled to the top rail. Two signs of an open pin, so
+// a cable still hanging on the pin (whose capacitance survives the discharge)
+// is caught too when it last read low:
+//   pulled to the rail, at least OPEN_RISE above the discharged reading; or
+//   pulled to the rail from a sample of at most LOW_BEFORE.
+// Wired: the pull-up does not reach the rail, or moves it by at most
+// CONNECTED_RISE. Anything else (a pot near the top rail with a long track)
+// is undecided.
 class OpenWireDetector {
 public:
     static constexpr uint16_t PULLED_HIGH = 990; // 10-bit counts
     static constexpr uint16_t OPEN_RISE = 250;
+    static constexpr uint16_t LOW_BEFORE = 870;
     static constexpr uint16_t CONNECTED_RISE = 150;
-    static constexpr uint8_t FAULT_AFTER = 3; // open probes, none connected between
-    static constexpr uint8_t CLEAR_AFTER = 5; // connected probes in a row
+    static constexpr uint8_t FAULT_AFTER = 3; // open probes in a row
+    static constexpr uint8_t CLEAR_AFTER = 5; // wired probes in a row
 
     OpenWireDetector()
         : open_(0)
@@ -63,20 +72,23 @@ public:
     {
     }
 
-    void probe(uint16_t discharged, uint16_t pulled)
+    void probe(uint16_t before, uint16_t discharged, uint16_t pulled)
     {
         uint16_t rise = pulled > discharged ? (uint16_t)(pulled - discharged) : 0;
-        if (pulled >= PULLED_HIGH && rise >= OPEN_RISE) {
+        if (pulled >= PULLED_HIGH && (rise >= OPEN_RISE || before <= LOW_BEFORE)) {
             connected_ = 0;
             if (open_ < FAULT_AFTER) open_++;
             if (open_ >= FAULT_AFTER) faulty_ = true;
-        } else if (rise <= CONNECTED_RISE) {
+        } else if (pulled < PULLED_HIGH || rise <= CONNECTED_RISE) {
             open_ = 0;
             if (connected_ < CLEAR_AFTER) connected_++;
             if (connected_ >= CLEAR_AFTER) faulty_ = false;
+        } else {
+            // Undecided: not open, so values flow again unless the fault is
+            // confirmed, but no evidence the wire is back either.
+            connected_ = 0;
+            if (!faulty_) open_ = 0;
         }
-        // Otherwise undecided (a pot near the top rail, or a high-impedance
-        // source): no change.
     }
 
     // Confirmed: the pin has nothing on it.

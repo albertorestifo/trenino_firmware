@@ -241,24 +241,24 @@ void test_analog_sensor_raw_stream()
 void test_open_wire_detector_needs_three_open_probes()
 {
     OpenWireDetector d;
-    d.probe(300, 1023);
+    d.probe(1000, 300, 1023);
     TEST_ASSERT_TRUE(d.suspect());
     TEST_ASSERT_FALSE(d.faulty());
-    d.probe(400, 1020);
+    d.probe(1000, 400, 1020);
     TEST_ASSERT_FALSE(d.faulty());
-    d.probe(700, 1000);
+    d.probe(1000, 700, 1000);
     TEST_ASSERT_TRUE(d.faulty());
 }
 
 void test_open_wire_detector_connected_probe_clears_suspicion()
 {
     OpenWireDetector d;
-    d.probe(300, 1023);
-    d.probe(300, 1023);
-    d.probe(512, 600); // wired: the pull-up moved it 88 counts
+    d.probe(1000, 300, 1023);
+    d.probe(1000, 300, 1023);
+    d.probe(512, 512, 600); // wired: the pull-up moved it 88 counts
     TEST_ASSERT_FALSE(d.suspect());
-    d.probe(300, 1023);
-    d.probe(300, 1023);
+    d.probe(1000, 300, 1023);
+    d.probe(1000, 300, 1023);
     TEST_ASSERT_FALSE(d.faulty()); // the count started over
 }
 
@@ -266,36 +266,63 @@ void test_open_wire_detector_wired_pot_extremes_are_not_open()
 {
     OpenWireDetector d;
     for (uint8_t i = 0; i < 10; i++) {
-        d.probe(0, 0); // at the bottom end
-        d.probe(1023, 1023); // at the top end
-        d.probe(512, 627); // mid travel, worst case pull-up (20k vs 2.5k)
-        d.probe(900, 990); // near the top: rise too small to be open
+        d.probe(0, 0, 0); // at the bottom end
+        d.probe(1023, 1023, 1023); // at the top end
+        d.probe(512, 512, 627); // mid travel, 10k pot, worst case pull-up (20k vs 2.5k)
+        d.probe(512, 512, 794); // mid travel, 100k pot (25k vs 20k)
+        d.probe(870, 870, 955); // 100k pot at LOW_BEFORE: does not reach the rail
+        d.probe(900, 900, 990); // near the top: rise too small to be open
     }
     TEST_ASSERT_FALSE(d.suspect());
 }
 
-void test_open_wire_detector_undecided_probes_change_nothing()
+void test_open_wire_detector_cable_left_on_the_pin_is_open()
+{
+    // The cable's capacitance keeps the pin near where it was, so the
+    // discharge barely shows; it last read low and the pull-up took it to
+    // the rail.
+    OpenWireDetector d;
+    for (uint8_t i = 0; i < 3; i++) d.probe(600, 900, 1023);
+    TEST_ASSERT_TRUE(d.faulty());
+}
+
+void test_open_wire_detector_undecided_probe_lifts_suspicion_only()
 {
     OpenWireDetector d;
-    d.probe(300, 1023);
-    d.probe(500, 800); // a 300-count rise that does not reach the rail: a high-impedance source
-    d.probe(600, 800); // a 200-count rise: between connected and open
+    d.probe(1000, 300, 1023);
     TEST_ASSERT_TRUE(d.suspect());
-    d.probe(300, 1023);
-    d.probe(300, 1023);
+    d.probe(950, 800, 1000); // a 200-count rise to the rail from 950: undecided
+    TEST_ASSERT_FALSE(d.suspect()); // values flow again
+
+    for (uint8_t i = 0; i < 3; i++) d.probe(1000, 300, 1023);
     TEST_ASSERT_TRUE(d.faulty());
+    for (uint8_t i = 0; i < 4; i++) d.probe(512, 512, 560);
+    d.probe(950, 800, 1000); // undecided: stays faulty, and the wired count starts over
+    TEST_ASSERT_TRUE(d.faulty());
+    for (uint8_t i = 0; i < 4; i++) d.probe(512, 512, 560);
+    TEST_ASSERT_TRUE(d.faulty());
+    d.probe(512, 512, 560);
+    TEST_ASSERT_FALSE(d.faulty());
+}
+
+void test_open_wire_detector_high_impedance_source_is_wired()
+{
+    OpenWireDetector d;
+    d.probe(1000, 300, 1023);
+    d.probe(500, 500, 800); // a 300-count rise that does not reach the rail
+    TEST_ASSERT_FALSE(d.suspect());
 }
 
 void test_open_wire_detector_clears_after_five_connected_probes()
 {
     OpenWireDetector d;
-    for (uint8_t i = 0; i < 3; i++) d.probe(300, 1023);
+    for (uint8_t i = 0; i < 3; i++) d.probe(1000, 300, 1023);
     for (uint8_t i = 0; i < 4; i++) {
-        d.probe(512, 560);
+        d.probe(512, 512, 560);
         TEST_ASSERT_TRUE(d.faulty());
         TEST_ASSERT_TRUE(d.suspect());
     }
-    d.probe(512, 560);
+    d.probe(512, 512, 560);
     TEST_ASSERT_FALSE(d.faulty());
     TEST_ASSERT_FALSE(d.suspect());
 }
@@ -348,12 +375,25 @@ void test_analog_sensor_probes_every_100_ms()
 {
     AnalogSensor sensor(A0, 3, 5);
     sensor.begin();
-    run(sensor, 512, 100); // scans at 0-99 ms after begin()
-    TEST_ASSERT_EQUAL_UINT16(0, g_probe_calls);
-    run(sensor, 512, 1); // at 100 ms
+    run(sensor, 512, 1); // the first scan probes
     TEST_ASSERT_EQUAL_UINT16(1, g_probe_calls);
+    run(sensor, 512, 99); // scans at 1-99 ms after begin()
+    TEST_ASSERT_EQUAL_UINT16(1, g_probe_calls);
+    run(sensor, 512, 1); // at 100 ms
+    TEST_ASSERT_EQUAL_UINT16(2, g_probe_calls);
     run(sensor, 512, 1000);
-    TEST_ASSERT_EQUAL_UINT16(11, g_probe_calls);
+    TEST_ASSERT_EQUAL_UINT16(12, g_probe_calls);
+}
+
+void test_analog_sensor_open_at_power_up_sends_nothing()
+{
+    AnalogSensor sensor(A0, 3, 5);
+    sensor.begin();
+    floating();
+    TEST_ASSERT_EQUAL_UINT16(0, run(sensor, 700, 250)); // open probes at 0, 100 and 200 ms
+    uint8_t code;
+    TEST_ASSERT_TRUE(sensor.takeFault(code, false));
+    TEST_ASSERT_EQUAL_UINT8(Protocol::INPUT_FAULT_OPEN, code);
 }
 
 void test_analog_sensor_wired_pot_has_no_fault()
@@ -409,14 +449,14 @@ void test_analog_sensor_recovers_and_sends_at_once()
     AnalogSensor sensor(A0, 3, 5);
     sensor.begin();
     floating();
-    run(sensor, 512, 301); // open probes at 100, 200 and 300 ms
+    run(sensor, 512, 301); // open probes at 0, 100, 200 and 300 ms
     uint8_t code;
     TEST_ASSERT_TRUE(sensor.takeFault(code, false));
 
     wired();
     TEST_ASSERT_EQUAL_UINT16(0, run(sensor, 640, 400)); // wired probes at 400-700 ms: still faulty, silent
     Reading r;
-    TEST_ASSERT_EQUAL_UINT16(1, run(sensor, 640, 101, &r)); // the fifth, at 800 ms: cleared, value on the next scan
+    TEST_ASSERT_EQUAL_UINT16(1, run(sensor, 640, 102, &r)); // the fifth, at 800 ms: cleared; the scan after a probe is dropped, value on the one after
     TEST_ASSERT_EQUAL_INT16(640, r.value);
     TEST_ASSERT_TRUE(sensor.takeFault(code, false));
     TEST_ASSERT_EQUAL_UINT8(Protocol::INPUT_FAULT_NONE, code);
@@ -465,12 +505,15 @@ int main(int argc, char** argv)
     RUN_TEST(test_open_wire_detector_needs_three_open_probes);
     RUN_TEST(test_open_wire_detector_connected_probe_clears_suspicion);
     RUN_TEST(test_open_wire_detector_wired_pot_extremes_are_not_open);
-    RUN_TEST(test_open_wire_detector_undecided_probes_change_nothing);
+    RUN_TEST(test_open_wire_detector_undecided_probe_lifts_suspicion_only);
+    RUN_TEST(test_open_wire_detector_cable_left_on_the_pin_is_open);
+    RUN_TEST(test_open_wire_detector_high_impedance_source_is_wired);
     RUN_TEST(test_open_wire_detector_clears_after_five_connected_probes);
     RUN_TEST(test_fault_state_reports_changes_once);
     RUN_TEST(test_fault_state_repeat_consumes_pending_change);
     RUN_TEST(test_fault_state_repeat_still_delivers_a_recovery);
     RUN_TEST(test_analog_sensor_probes_every_100_ms);
+    RUN_TEST(test_analog_sensor_open_at_power_up_sends_nothing);
     RUN_TEST(test_analog_sensor_wired_pot_has_no_fault);
     RUN_TEST(test_analog_sensor_open_wire_is_silenced_then_reported);
     RUN_TEST(test_analog_sensor_raw_stream_is_silenced_while_suspect);

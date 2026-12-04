@@ -17,7 +17,8 @@ bool analogOpenProbe(uint8_t pin, uint16_t& discharged, uint16_t& pulled);
 // Each scan reads one sample; AnalogFilter turns the samples into reported
 // values (median of 3, 4 ms blocks, then hysteresis and smoothing).
 //
-// Every PROBE_MS it also probes the pin for a disconnected signal wire. From
+// On the first scan and every PROBE_MS after it also probes the pin for a
+// disconnected signal wire, and drops the sample after each probe. From
 // the first open probe it sends nothing (a floating pin reads noise), and
 // after OpenWireDetector::FAULT_AFTER it reports INPUT_FAULT_OPEN. Once the
 // pin reads as wired again the filter is re-primed, so the current value is
@@ -42,12 +43,13 @@ public:
 private:
     uint8_t pin; // Arduino pin number
     bool probing; // false where analogOpenProbe() cannot probe
+    bool skip_sample; // the next sample follows a probe
     uint16_t probe_ms; // low 16 bits of millis() at the last probe
     AnalogFilter::AnalogChannel channel;
     OpenWireDetector wire;
     FaultState fault;
 
-    void probe(unsigned long now);
+    void probe(unsigned long now, uint16_t before);
 };
 
 } // namespace Modules

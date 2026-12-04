@@ -41,7 +41,10 @@ bool analogOpenProbe(uint8_t pin, uint16_t& discharged, uint16_t& pulled)
     }
     discharged = (uint16_t)analogRead(pin);
 
+    // Let the pull-up charge a cable left on a bare pin (100-200 pF) before
+    // sampling; a wired pot settles at once.
     pinMode(digital, INPUT_PULLUP);
+    delayMicroseconds(50);
     pulled = (uint16_t)analogRead(pin);
     pinMode(digital, INPUT);
     return true;
@@ -62,6 +65,7 @@ bool analogOpenProbe(uint8_t pin, uint16_t& discharged, uint16_t& pulled)
 AnalogSensor::AnalogSensor(uint8_t pin_number, uint8_t hysteresis, uint8_t smoothing)
     : pin(pin_number)
     , probing(true)
+    , skip_sample(false)
     , probe_ms(0)
     , channel(hysteresis, smoothing, true, false)
 {
@@ -75,11 +79,14 @@ bool AnalogSensor::begin()
 
     channel.reset();
     probing = true;
-    probe_ms = (uint16_t)millis();
+    skip_sample = false;
+    // Probe on the first scan, before any value is sent: a pin with its wire
+    // off at power-up never reports a floating value as a lever position.
+    probe_ms = (uint16_t)((uint16_t)millis() - PROBE_MS);
     return true;
 }
 
-void AnalogSensor::probe(unsigned long now)
+void AnalogSensor::probe(unsigned long now, uint16_t before)
 {
     probe_ms = (uint16_t)now;
     uint16_t discharged, pulled;
@@ -87,8 +94,11 @@ void AnalogSensor::probe(unsigned long now)
         probing = false;
         return;
     }
+    // The pull-up may have nudged a pin with a filter capacitor: drop the
+    // next sample.
+    skip_sample = true;
     bool was_suspect = wire.suspect();
-    wire.probe(discharged, pulled);
+    wire.probe(before, discharged, pulled);
     if (wire.faulty()) {
         fault.set(Protocol::INPUT_FAULT_OPEN);
     } else if (was_suspect && !wire.suspect()) {
@@ -101,9 +111,14 @@ void AnalogSensor::probe(unsigned long now)
 void AnalogSensor::scan()
 {
     unsigned long now = millis();
-    channel.addSample((uint16_t)analogRead(pin), now);
+    uint16_t sample = (uint16_t)analogRead(pin);
+    if (skip_sample) {
+        skip_sample = false;
+    } else {
+        channel.addSample(sample, now);
+    }
     if (probing && (uint16_t)((uint16_t)now - probe_ms) >= PROBE_MS) {
-        probe(now);
+        probe(now, sample);
     }
 }
 
