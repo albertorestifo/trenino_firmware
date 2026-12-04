@@ -247,8 +247,10 @@ public:
         if (cfg.module_type != Protocol::MODULE_TYPE_GAUGE) {
             // All-byte payloads: same field order in Configure and ModuleConfig
             m.module_type = cfg.module_type;
-            const uint8_t* src = &cfg.analog.pin;
-            uint8_t* dst = &m.analog.pin;
+            // Through the matrix member, the largest all-byte one (18 bytes),
+            // so the walk stays inside one object.
+            const uint8_t* src = &cfg.matrix.num_row_pins;
+            uint8_t* dst = &m.matrix.num_row_pins;
             for (uint8_t n = bytePayloadLen(cfg.module_type, cfg.matrix.num_row_pins, cfg.matrix.num_col_pins); n > 0; n--) {
                 *dst++ = *src++;
             }
@@ -344,8 +346,9 @@ bool loadFromEEPROM();
 uint32_t getCurrentConfigId();
 
 // Get current configuration. It shares storage with the Configure staging
-// area, so it is valid only until the next multi-part Configure starts: read it
-// right after boot or right after a Configure completes, as callers do now.
+// area, so once a multi-part Configure starts it reports no modules until one
+// completes (or the next boot loads EEPROM). Read it right after boot or right
+// after a Configure completes, as callers do now. getCurrentConfigId is kept.
 const ModuleConfig* getCurrentConfig(uint8_t& num_modules);
 
 } // namespace ConfigManager

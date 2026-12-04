@@ -66,6 +66,9 @@ namespace ConfigManager {
 ConfigState g_config_state;
 uint32_t g_current_config_id = 0;
 static uint8_t g_current_num_modules = 0;
+// True once a Configure has started writing the shared array and none has
+// completed since: the current modules there may be partly overwritten.
+static bool g_staging_dirty = false;
 
 // The current configuration lives in the staging area (see getCurrentConfig)
 static inline ModuleConfig* currentModules()
@@ -116,6 +119,7 @@ bool handleConfigure(const Protocol::Configure& cfg, bool& complete, bool& error
             error = true;
             return true; // Invalid total_parts
         }
+        g_staging_dirty = true;
         g_config_state.start(cfg.config_id, cfg.total_parts);
     } else {
         // Check if this is for the same configuration
@@ -126,6 +130,7 @@ bool handleConfigure(const Protocol::Configure& cfg, bool& complete, bool& error
                 error = true;
                 return true;
             }
+            g_staging_dirty = true;
             g_config_state.start(cfg.config_id, cfg.total_parts);
         }
     }
@@ -156,6 +161,7 @@ bool handleConfigure(const Protocol::Configure& cfg, bool& complete, bool& error
         // Update current configuration
         g_current_config_id = g_config_state.getConfigId();
         g_current_num_modules = g_config_state.getNumModules();
+        g_staging_dirty = false;
 
         // Reset state
         g_config_state.reset();
@@ -222,7 +228,7 @@ void storeToEEPROM(uint32_t config_id, const ModuleConfig* modules, uint8_t num_
             eeprom_put(addr++, g.flags);
         } else {
             const ModuleConfig& m = modules[i];
-            const uint8_t* p = &m.analog.pin;
+            const uint8_t* p = &m.matrix.num_row_pins; // largest all-byte member
             for (uint8_t n = bytePayloadLen(m.module_type, m.matrix.num_row_pins, m.matrix.num_col_pins); n > 0; n--) {
                 eeprom_put(addr++, *p++);
             }
@@ -281,7 +287,7 @@ bool loadFromEEPROM()
         ModuleConfig& m = currentModules()[i];
         eeprom_get(addr++, m.module_type);
 
-        uint8_t* p = &m.analog.pin;
+        uint8_t* p = &m.matrix.num_row_pins; // largest all-byte member
         uint8_t n = 0;
         switch (m.module_type) {
         case Protocol::MODULE_TYPE_GAUGE: {
@@ -361,6 +367,7 @@ bool loadFromEEPROM()
         storeToEEPROM(g_current_config_id, currentModules(), g_current_num_modules);
     }
 
+    g_staging_dirty = false;
     return true;
 }
 
@@ -371,7 +378,7 @@ uint32_t getCurrentConfigId()
 
 const ModuleConfig* getCurrentConfig(uint8_t& num_modules)
 {
-    num_modules = g_current_num_modules;
+    num_modules = g_staging_dirty ? 0 : g_current_num_modules;
     return currentModules();
 }
 

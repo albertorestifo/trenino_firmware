@@ -554,6 +554,10 @@ void test_rejected_configure_keeps_stored_configuration()
     TEST_ASSERT_FALSE(complete);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(before, mock_eeprom_storage, sizeof(before));
     TEST_ASSERT_EQUAL_UINT32(11, ConfigManager::getCurrentConfigId());
+    // The aborted Configure wrote into the shared array: no stale mix is exposed
+    uint8_t count_after_abort = 99;
+    ConfigManager::getCurrentConfig(count_after_abort);
+    TEST_ASSERT_EQUAL_UINT8(0, count_after_abort);
 
     ConfigManager::init(); // reboot restores it in RAM too
     uint8_t count = 0;

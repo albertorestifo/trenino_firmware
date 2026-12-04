@@ -26,7 +26,7 @@ public:
     static constexpr uint8_t APPROACHES = 3; // back-off and slow approach, repeated
     static constexpr uint16_t DWELL_TICKS = TICK_HZ / 20; // 50 ms holding the stop
 
-    // speeds in steps/s, acceleration in steps/s^2. Calls sqrt, so never
+    // speeds in steps/s, acceleration in steps/s^2. Runs division loops, so never
     // from the interrupt. Leaves the gauge idle at position 0 and phase 0
     // with no zero pending. cycle_steps is one electrical cycle of the motor
     // (6 direct steps, 24 VID6606 microsteps).

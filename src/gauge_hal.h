@@ -75,6 +75,10 @@ inline void pauseTick()
 
 inline void wakeTick()
 {
+    if (TIMSK1 & _BV(OCIE1A)) return;
+    // The timer kept counting while paused, so a match is pending: drop it,
+    // and the first tick lands on the 100 us grid instead of at once.
+    TIFR1 = _BV(OCF1A);
     TIMSK1 |= _BV(OCIE1A);
 }
 

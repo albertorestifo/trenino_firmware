@@ -9,14 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Leaner firmware on the small boards.** On the Uno and Nano, flash drops from
-  22928 to 20444 bytes and static RAM from 1244 to 853 bytes; on the Pro Micro,
-  Leonardo and Micro, flash drops from 25010 to 22532 bytes (87% to 79% full) and
-  RAM from 1207 to 816 bytes. The worst-case stack is about 300 bytes smaller, so
+  22928 to 20486 bytes and static RAM from 1244 to 854 bytes; on the Pro Micro,
+  Leonardo and Micro, flash drops from 25010 to 22584 bytes (87% to 79% full) and
+  RAM from 1207 to 817 bytes. The worst-case stack is about 300 bytes smaller, so
   more modules fit before the stack meets the heap.
   - Receive buffer 256 to 64 bytes, send buffer 128 to 16 bytes. Both are checked
     against the largest messages by a test.
   - The current configuration shares the Configure staging array instead of
-    keeping a second copy.
+    keeping a second copy. After a Configure that started and then failed or
+    timed out, it reports no modules (the id is kept) until the next one
+    completes or the device restarts; the modules already running are unaffected.
   - The heartbeat is a timestamp instead of a heap object.
   - Gauge setup uses 32-bit integer maths instead of 64-bit division and float
     `sqrt`, with identical results.
