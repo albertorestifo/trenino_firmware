@@ -1,3 +1,4 @@
+#include "bootloader_touch.h"
 #include "config_manager.h"
 #include "message_handler.h"
 #include "output_manager.h"
@@ -13,6 +14,9 @@ void onPacketReceived(const uint8_t* buffer, size_t size);
 
 void setup()
 {
+    // Before anything is allocated: see bootloader_touch.h.
+    BootloaderTouch::reserveKey();
+
 #if defined(JTD)
     // Free the JTAG pins for GPIO (32U4: A0-A3 / PF4-PF7, used by gauge C on
     // the train-lever gauge board; 2560: A4-A7). The bit must be written twice
@@ -44,6 +48,9 @@ void setup()
 
 void loop()
 {
+    // Pro Micro and friends: see bootloader_touch.h.
+    BootloaderTouch::poll();
+
     // Update packet serial (processes incoming packets)
     g_packet_serial.update();
 

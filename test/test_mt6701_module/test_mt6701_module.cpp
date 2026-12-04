@@ -210,6 +210,39 @@ void test_lost_sensor_goes_quiet()
     }
 }
 
+void test_lost_and_back_are_reported_as_faults()
+{
+    MT6701Module mod(0x06, 240, 3, 5);
+    queueAngle(2000);
+    mod.begin();
+    uint8_t code = 99;
+    TEST_ASSERT_FALSE(mod.takeFault(code, false));
+
+    MockWire::scheduleNacks(0x06, MT6701Module::LOST_AFTER);
+    for (uint8_t i = 0; i < MT6701Module::LOST_AFTER; i++) mod.scan();
+    TEST_ASSERT_TRUE(mod.takeFault(code, false));
+    TEST_ASSERT_EQUAL_UINT8(Protocol::INPUT_FAULT_NO_RESPONSE, code);
+    TEST_ASSERT_FALSE(mod.takeFault(code, false));
+    TEST_ASSERT_TRUE(mod.takeFault(code, true));
+
+    g_now += MT6701Module::RETRY_MS;
+    queueAngle(2000);
+    mod.scan();
+    TEST_ASSERT_TRUE(mod.takeFault(code, false));
+    TEST_ASSERT_EQUAL_UINT8(Protocol::INPUT_FAULT_NONE, code);
+    TEST_ASSERT_FALSE(mod.takeFault(code, true));
+}
+
+void test_missing_at_begin_is_a_fault()
+{
+    MT6701Module mod(0x06, 240, 3, 5);
+    MockWire::scheduleNacks(0x06, 1);
+    mod.begin();
+    uint8_t code;
+    TEST_ASSERT_TRUE(mod.takeFault(code, false));
+    TEST_ASSERT_EQUAL_UINT8(Protocol::INPUT_FAULT_NO_RESPONSE, code);
+}
+
 void test_lost_sensor_retries_slowly_and_resends_at_once()
 {
     MT6701Module mod(0x06, 240, 64, 6); // heaviest filter
@@ -293,6 +326,8 @@ int main(int argc, char** argv)
     RUN_TEST(test_recovers_after_failed_begin);
     RUN_TEST(test_lost_sensor_goes_quiet);
     RUN_TEST(test_lost_sensor_retries_slowly_and_resends_at_once);
+    RUN_TEST(test_lost_and_back_are_reported_as_faults);
+    RUN_TEST(test_missing_at_begin_is_a_fault);
     RUN_TEST(test_raw_stream);
     return UNITY_END();
 }

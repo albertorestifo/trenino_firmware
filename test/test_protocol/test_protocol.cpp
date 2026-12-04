@@ -785,6 +785,33 @@ void tearDown(void)
     // Clean up code (runs after each test)
 }
 
+void test_input_fault_encode()
+{
+    Protocol::InputFault msg;
+    msg.pin = 18;
+    msg.code = Protocol::INPUT_FAULT_OPEN;
+    uint8_t buffer[8];
+    TEST_ASSERT_EQUAL(3, msg.encode(buffer, sizeof(buffer)));
+    TEST_ASSERT_EQUAL_UINT8(22, buffer[0]);
+    TEST_ASSERT_EQUAL_UINT8(18, buffer[1]);
+    TEST_ASSERT_EQUAL_UINT8(1, buffer[2]);
+    TEST_ASSERT_EQUAL(0, msg.encode(buffer, 2));
+}
+
+void test_message_decode_input_fault()
+{
+    uint8_t buffer[] = {22, 240, 2};
+    Protocol::Message msg;
+    TEST_ASSERT_TRUE(msg.decode(buffer, sizeof(buffer)));
+    TEST_ASSERT_TRUE(msg.isInputFault());
+    TEST_ASSERT_EQUAL_UINT8(240, msg.input_fault.pin);
+    TEST_ASSERT_EQUAL_UINT8(Protocol::INPUT_FAULT_NO_RESPONSE, msg.input_fault.code);
+
+    uint8_t too_long[] = {22, 240, 2, 0};
+    TEST_ASSERT_FALSE(msg.decode(too_long, sizeof(too_long)));
+    TEST_ASSERT_FALSE(msg.decode(buffer, 2));
+}
+
 int main(int argc, char** argv)
 {
     UNITY_BEGIN();
@@ -853,5 +880,7 @@ int main(int argc, char** argv)
     // Error handling tests
     RUN_TEST(test_encode_buffer_too_small);
 
+    RUN_TEST(test_input_fault_encode);
+    RUN_TEST(test_message_decode_input_fault);
     return UNITY_END();
 }

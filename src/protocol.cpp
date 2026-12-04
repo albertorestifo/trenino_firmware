@@ -933,6 +933,25 @@ bool RawSample::decode(const uint8_t* buffer, size_t length)
     return true;
 }
 
+// InputFault implementation
+
+size_t InputFault::encode(uint8_t* buffer, size_t buffer_size) const
+{
+    if (buffer_size < 3) return 0;
+    buffer[0] = MESSAGE_TYPE_INPUT_FAULT;
+    buffer[1] = pin;
+    buffer[2] = code;
+    return 3;
+}
+
+bool InputFault::decode(const uint8_t* buffer, size_t length)
+{
+    if (length != 3 || buffer[0] != MESSAGE_TYPE_INPUT_FAULT) return false;
+    pin = buffer[1];
+    code = buffer[2];
+    return true;
+}
+
 // Message implementation (for generic decoding)
 
 bool Message::decode(const uint8_t* buffer, size_t length)
@@ -997,6 +1016,9 @@ bool Message::decode(const uint8_t* buffer, size_t length)
 
     case MESSAGE_TYPE_RAW_SAMPLE:
         return raw_sample.decode(buffer, length);
+
+    case MESSAGE_TYPE_INPUT_FAULT:
+        return input_fault.decode(buffer, length);
 
     default:
         return false; // Unknown message type

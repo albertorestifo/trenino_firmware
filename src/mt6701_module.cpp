@@ -1,4 +1,5 @@
 #include "mt6701_module.h"
+#include "protocol.h"
 #include <Arduino.h>
 #include <Wire.h>
 
@@ -43,6 +44,7 @@ bool MT6701Module::begin()
     if (!readAngle(angle)) {
         // Reported to the host as a ModuleError; scan() keeps trying, slowly.
         lost_ = true;
+        fault_.set(Protocol::INPUT_FAULT_NO_RESPONSE);
         return false;
     }
     channel_.addSample(angle, millis());
@@ -85,6 +87,7 @@ void MT6701Module::scan()
             // Back: re-prime so the first good value is sent at once.
             lost_ = false;
             channel_.reset();
+            fault_.set(Protocol::INPUT_FAULT_NONE);
         }
         channel_.addSample(angle, now);
         return;
@@ -92,6 +95,7 @@ void MT6701Module::scan()
 
     if (!lost_ && ++failed_reads_ >= LOST_AFTER) {
         lost_ = true;
+        fault_.set(Protocol::INPUT_FAULT_NO_RESPONSE);
     }
 }
 

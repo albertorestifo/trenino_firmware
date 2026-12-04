@@ -67,6 +67,7 @@ All messages start with a 1-byte message type.
 | ZeroGauge | 19 | Host → Device | Re-zero an X27 gauge (3.3.0) |
 | SetRawStream | 20 | Host → Device | Turn an analog input's raw stream on or off (3.5.0) |
 | RawSample | 21 | Device → Host | One unfiltered value of an analog input (3.5.0) |
+| InputFault | 22 | Device → Host | An input went faulty, or works again |
 
 ## Message Definitions
 
@@ -323,6 +324,24 @@ While the stream of an input is on, the device sends every tick value of it as `
 ```
 
 One tick value (see [Analog filter](#analog-filter)) of an input whose raw stream is on: the sampler's output before the filter core, in the same counts as `InputValue`. About 250 per second per input, one per tick; fewer when the main loop is slower than 4 ms.
+
+### InputFault (22)
+
+```
+[type: u8 = 22] [pin: u8] [code: u8]
+```
+
+An input on `pin` (the pin it reports `InputValue` under) went faulty, or works again. Exactly 3 bytes. Sent when the state changes, and again for every input that is faulty right after each `IdentityRequest` (after its `IdentityResponse` and `ModuleError`s). While an input is faulty the device sends no `InputValue` or `RawSample` for it, keep-alive included.
+
+| code | Meaning | Detected by |
+|------|---------|-------------|
+| 0 | Works again | |
+| 1 | Open: nothing on the analog pin (signal wire off) | Analog input (type 0), AVR boards, pins with a pull-up |
+| 2 | Not responding: the I2C sensor does not answer | MT6701 (type 8): missing at start, or 3 failed reads in a row |
+
+**Open-wire probe (code 1).** Every 100 ms each analog input reads its pin twice more, outside the filter: once right after the ADC's sample-and-hold capacitor was emptied through the 0 V channel, and once with the pin's internal pull-up on. A wired potentiometer holds its voltage against both (it moves by under about 120 counts); a pin with nothing on it is pulled to the top rail, at least 250 counts above where the discharge left it. From the first open probe the input sends nothing; after 3 open probes with no wired one between it is reported open. After 5 wired probes in a row it works again: code 0, and the current value is sent at once. A broken ground or 5 V wire is not caught here: the pin then reads a steady rail, which only the host can tell from a lever at its end stop (it knows the calibrated range). The pull-up current briefly flows through the pot, which is harmless. Not available on A6/A7 of a Nano (no pull-up) or on non-AVR boards; those inputs never report code 1.
+
+Hosts that do not know type 22 ignore it.
 
 ## Analog filter
 

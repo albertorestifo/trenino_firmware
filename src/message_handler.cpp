@@ -98,6 +98,17 @@ void update()
     while (ModuleManager::getNextRawSample(reading)) {
         sendRawSample(reading);
     }
+
+    sendInputFaults(false);
+}
+
+void sendInputFaults(bool repeat)
+{
+    uint8_t cursor = 0;
+    Protocol::InputFault msg;
+    while (ModuleManager::getNextFault(cursor, msg.pin, msg.code, repeat)) {
+        sendMessage(msg);
+    }
 }
 
 void handleIdentityRequest(uint32_t request_id)
@@ -116,6 +127,9 @@ void handleIdentityRequest(uint32_t request_id)
     for (uint8_t i = 0; i < error_count; i++) {
         sendModuleError(errors[i].i2c_address, errors[i].error_code);
     }
+
+    // A host that just connected has not seen the faults found before.
+    sendInputFaults(true);
 }
 
 void handleConfigure(const Protocol::Configure& cfg)

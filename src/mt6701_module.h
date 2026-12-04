@@ -1,6 +1,7 @@
 #pragma once
 
 #include "analog_filter.h"
+#include "input_fault.h"
 #include "module.h"
 #include <stdint.h>
 
@@ -19,7 +20,8 @@ namespace Modules {
 // stale keep-alive, so the host sees it go quiet), and it is retried only
 // every RETRY_MS, since a stuck bus can block each attempt for the Wire
 // timeout. The filter is re-primed when it is back, so its first good read
-// is sent at once.
+// is sent at once. Lost and back are reported as INPUT_FAULT_NO_RESPONSE and
+// INPUT_FAULT_NONE (a sensor missing at begin() is also a ModuleError).
 class MT6701Module : public IModule {
 public:
     static constexpr uint8_t REG_ANGLE_H = 0x03; // Angle<13:6>
@@ -36,6 +38,7 @@ public:
     Reading getReading() override;
     bool getRawSample(Reading& sample) override;
     bool setRawStream(bool enable) override;
+    bool takeFault(uint8_t& code, bool repeat) override { return fault_.take(code, repeat); }
     ModuleType getType() const override { return ModuleType::MT6701; }
     uint8_t getPin() const override { return report_pin_; }
     uint8_t getI2CAddress() const override { return i2c_address_; }
@@ -57,6 +60,7 @@ private:
     uint8_t failed_reads_;
     unsigned long last_try_ms_;
     AnalogFilter::AnalogChannel channel_;
+    FaultState fault_;
 
     bool readAngle(uint16_t& angle);
 };

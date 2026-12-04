@@ -44,4 +44,8 @@ void sendRawSample(const Modules::Reading& sample);
 void sendHeartbeat();
 void sendModuleError(uint8_t i2c_address, uint8_t error_code);
 
+// InputFault for every input whose fault state changed (or, with repeat,
+// that is faulty now).
+void sendInputFaults(bool repeat);
+
 } // namespace MessageHandler
