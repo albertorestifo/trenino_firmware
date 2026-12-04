@@ -26,7 +26,7 @@ constexpr uint8_t MESSAGE_TYPE_SET_GAUGE_POSITION = 18;
 constexpr uint8_t MESSAGE_TYPE_ZERO_GAUGE = 19;
 constexpr uint8_t MESSAGE_TYPE_SET_RAW_STREAM = 20; // 3.5.0
 constexpr uint8_t MESSAGE_TYPE_RAW_SAMPLE = 21; // 3.5.0
-constexpr uint8_t MESSAGE_TYPE_INPUT_FAULT = 22;
+constexpr uint8_t MESSAGE_TYPE_INPUT_FAULT = 22; // 3.6.0
 
 // InputFault codes
 constexpr uint8_t INPUT_FAULT_NONE = 0; // the input works again
@@ -115,8 +115,24 @@ constexpr size_t MAX_PAYLOAD_SIZE = 64;
 constexpr uint8_t MAX_SEGMENT_BYTES = 16;
 
 // Identity Request message
+// Host flags in the optional sixth byte of IdentityRequest.
+constexpr uint8_t IDENTITY_FLAG_BOARD = 0x01; // reply with the board id byte
+
+// Board ids sent in IdentityResponse when the host sets IDENTITY_FLAG_BOARD.
+// One per PlatformIO environment; see docs/PROTOCOL.md. Never reuse a value.
+constexpr uint8_t BOARD_UNKNOWN = 0;
+constexpr uint8_t BOARD_SPARKFUN_PROMICRO16 = 1;
+constexpr uint8_t BOARD_LEONARDO = 2;
+constexpr uint8_t BOARD_MICRO = 3;
+constexpr uint8_t BOARD_UNO = 4;
+constexpr uint8_t BOARD_NANO_ATMEGA328_NEW = 5;
+constexpr uint8_t BOARD_MEGA_ATMEGA2560 = 6;
+constexpr uint8_t BOARD_DUE = 7;
+constexpr uint8_t BOARD_ESP32DEV = 8;
+
 struct IdentityRequest {
     uint32_t request_id;
+    uint8_t flags; // 0 when the host sent the 5-byte form
 
     // Encode to buffer (returns number of bytes written, 0 on error)
     size_t encode(uint8_t* buffer, size_t buffer_size) const;
@@ -132,6 +148,8 @@ struct IdentityResponse {
     uint8_t version_minor;
     uint8_t version_patch;
     uint32_t config_id;
+    bool has_board; // append board (13 bytes) instead of the 12-byte form
+    uint8_t board;
 
     // Encode to buffer (returns number of bytes written, 0 on error)
     size_t encode(uint8_t* buffer, size_t buffer_size) const;

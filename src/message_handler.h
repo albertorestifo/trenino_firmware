@@ -36,7 +36,7 @@ void onPacketReceived(const uint8_t* buffer, size_t size);
 void update();
 
 // Message handlers for specific message types
-void handleIdentityRequest(uint32_t request_id);
+void handleIdentityRequest(uint32_t request_id, uint8_t flags = 0);
 void handleConfigure(const Protocol::Configure& cfg);
 void handleSetOutput(const Protocol::SetOutput& cmd);
 void handleWriteSegments(const Protocol::WriteSegments& cmd);
@@ -51,7 +51,7 @@ template <typename T>
 void sendMessage(const T& message);
 
 // Message senders
-void sendIdentityResponse(uint32_t request_id, uint32_t config_id);
+void sendIdentityResponse(uint32_t request_id, uint32_t config_id, bool with_board = false);
 void sendConfigurationStored(uint32_t config_id);
 void sendConfigurationError(uint32_t config_id);
 void sendInputValue(const Modules::Reading& reading);

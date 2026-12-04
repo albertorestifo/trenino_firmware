@@ -9,6 +9,7 @@ void test_identity_request_encode()
 {
     IdentityRequest request;
     request.request_id = 0x12345678;
+    request.flags = 0;
 
     uint8_t buffer[64];
     size_t size = request.encode(buffer, sizeof(buffer));
@@ -49,6 +50,7 @@ void test_identity_request_roundtrip()
 {
     IdentityRequest original;
     original.request_id = 0xAABBCCDD;
+    original.flags = 0;
 
     uint8_t buffer[64];
     size_t size = original.encode(buffer, sizeof(buffer));
@@ -60,6 +62,76 @@ void test_identity_request_roundtrip()
     TEST_ASSERT_EQUAL_UINT32(original.request_id, decoded.request_id);
 }
 
+// A 5-byte IdentityRequest (hosts before 3.6.0) carries no flags
+void test_identity_request_decode_without_flags()
+{
+    uint8_t buffer[] = { MESSAGE_TYPE_IDENTITY_REQUEST, 0x78, 0x56, 0x34, 0x12 };
+
+    IdentityRequest request;
+    request.flags = 0xff;
+    TEST_ASSERT_TRUE(request.decode(buffer, sizeof(buffer)));
+    TEST_ASSERT_EQUAL_UINT8(0, request.flags);
+}
+
+// The optional sixth byte holds the host flags; later bytes are ignored
+void test_identity_request_decode_with_flags()
+{
+    uint8_t buffer[] = { MESSAGE_TYPE_IDENTITY_REQUEST, 0x78, 0x56, 0x34, 0x12, IDENTITY_FLAG_BOARD, 0xAA };
+
+    IdentityRequest request;
+    TEST_ASSERT_TRUE(request.decode(buffer, sizeof(buffer)));
+    TEST_ASSERT_EQUAL_UINT32(0x12345678, request.request_id);
+    TEST_ASSERT_EQUAL_UINT8(IDENTITY_FLAG_BOARD, request.flags);
+}
+
+void test_identity_request_encode_with_flags()
+{
+    IdentityRequest request;
+    request.request_id = 0x12345678;
+    request.flags = IDENTITY_FLAG_BOARD;
+
+    uint8_t buffer[64];
+    TEST_ASSERT_EQUAL(6, request.encode(buffer, sizeof(buffer)));
+    TEST_ASSERT_EQUAL_UINT8(IDENTITY_FLAG_BOARD, buffer[5]);
+    TEST_ASSERT_EQUAL(0, request.encode(buffer, 5));
+}
+
+// With has_board the response is 13 bytes, the board id last
+void test_identity_response_encode_with_board()
+{
+    IdentityResponse response;
+    response.request_id = 0xAABBCCDD;
+    response.version_major = 3;
+    response.version_minor = 6;
+    response.version_patch = 0;
+    response.config_id = 0x12345678;
+    response.has_board = true;
+    response.board = BOARD_NANO_ATMEGA328_NEW;
+
+    uint8_t buffer[64];
+    TEST_ASSERT_EQUAL(13, response.encode(buffer, sizeof(buffer)));
+    TEST_ASSERT_EQUAL_UINT8(0x12, buffer[11]); // config_id byte 3 unchanged
+    TEST_ASSERT_EQUAL_UINT8(BOARD_NANO_ATMEGA328_NEW, buffer[12]);
+    TEST_ASSERT_EQUAL(0, response.encode(buffer, 12));
+
+    IdentityResponse decoded;
+    TEST_ASSERT_TRUE(decoded.decode(buffer, 13));
+    TEST_ASSERT_TRUE(decoded.has_board);
+    TEST_ASSERT_EQUAL_UINT8(BOARD_NANO_ATMEGA328_NEW, decoded.board);
+    TEST_ASSERT_EQUAL_UINT32(0x12345678, decoded.config_id);
+}
+
+// A 12-byte response (firmware before 3.6.0) decodes without a board
+void test_identity_response_decode_without_board()
+{
+    uint8_t buffer[] = { MESSAGE_TYPE_IDENTITY_RESPONSE, 0xDD, 0xCC, 0xBB, 0xAA, 0x01, 0x02, 0x03, 0x78, 0x56, 0x34, 0x12 };
+
+    IdentityResponse response;
+    TEST_ASSERT_TRUE(response.decode(buffer, sizeof(buffer)));
+    TEST_ASSERT_FALSE(response.has_board);
+    TEST_ASSERT_EQUAL_UINT8(BOARD_UNKNOWN, response.board);
+}
+
 // Test IdentityResponse encoding
 void test_identity_response_encode()
 {
@@ -69,6 +141,8 @@ void test_identity_response_encode()
     response.version_minor = 2;
     response.version_patch = 3;
     response.config_id = 0x12345678;
+    response.has_board = false;
+    response.board = BOARD_UNO;
 
     uint8_t buffer[64];
     size_t size = response.encode(buffer, sizeof(buffer));
@@ -126,6 +200,8 @@ void test_identity_response_roundtrip()
     original.version_minor = 1;
     original.version_patch = 3;
     original.config_id = 0xCAFEBABE;
+    original.has_board = false;
+    original.board = BOARD_UNKNOWN;
 
     uint8_t buffer[64];
     size_t size = original.encode(buffer, sizeof(buffer));
@@ -827,6 +903,11 @@ int main(int argc, char** argv)
     RUN_TEST(test_identity_response_decode);
     RUN_TEST(test_identity_response_decode_insufficient_data);
     RUN_TEST(test_identity_response_roundtrip);
+    RUN_TEST(test_identity_request_decode_without_flags);
+    RUN_TEST(test_identity_request_decode_with_flags);
+    RUN_TEST(test_identity_request_encode_with_flags);
+    RUN_TEST(test_identity_response_encode_with_board);
+    RUN_TEST(test_identity_response_decode_without_board);
 
     // Configure tests (Analog)
     RUN_TEST(test_configure_encode);

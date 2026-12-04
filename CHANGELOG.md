@@ -7,12 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-04
+
 ### Added
 - **InputFault (message 22).** An analog input with nothing on its pin (signal
   wire off) is found by a probe every 100 ms and reported as open; an MT6701
   that stops answering is reported as not responding, and both report when they
   work again. A faulty input sends no values. Active faults repeat every 2 s.
   See docs/PROTOCOL.md.
+- **The device reports its board.** A host that sets bit 0 of the new optional
+  flags byte in `IdentityRequest` gets a 13-byte `IdentityResponse` whose last
+  byte is the board the image was built for (`TRENINO_BOARD_ID`, one per
+  environment). Trenino uses it to update firmware without asking which board a
+  device is. Hosts that send the 5-byte request get the 12-byte response as
+  before. See [PROTOCOL.md](docs/PROTOCOL.md#identityrequest-0).
 
 ### Fixed
 - **Flashing a Pro Micro no longer needs the reset button.** Its bootloader looks
