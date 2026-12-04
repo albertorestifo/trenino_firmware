@@ -30,6 +30,9 @@ src/
 - `getModuleByI2CAddress(addr)` for I2C modules
 - `getInitErrors(out, max)` — drained by `MessageHandler` after `applyConfiguration` to emit `ModuleError` messages
 - `getNextReading(r)` and `getNextRawSample(r)` — drained by `MessageHandler::update()` into `InputValue` and `RawSample` messages
+- `getNextFault(cursor, pin, code, repeat)` — input fault changes (`IModule::takeFault`), sent as `InputFault`; with `repeat` (every 2 s), every active fault too
+
+Modules are created with `new (std::nothrow)`: on AVR a plain `new` that runs out of memory constructs the object at address 0. `BootloaderTouch` (main loop) handles the 1200-baud reset into the bootloader on native-USB boards; see `bootloader_touch.h`.
 
 ## Data Flow
 
@@ -82,7 +85,11 @@ Then, until none is left:
     → getReading() — a value ready to report → InputValue
 Then, until none is left:
     → getRawSample() — an unfiltered tick value (raw stream on) → RawSample
+Then, once per module:
+    → takeFault() — fault state changed → InputFault
 ```
+
+`AnalogSensor` probes its pin every 100 ms for a disconnected signal wire (`OpenWireDetector` in `input_fault.h`) and sends nothing while the pin looks open; `MT6701Module` reports lost and back. See InputFault in [PROTOCOL.md](PROTOCOL.md).
 
 Output-only modules (e.g. HT16K33) return an empty `Reading` and are never included in `InputValue` traffic. Only analog and MT6701 inputs override `getRawSample()` and `setRawStream()`; `SetRawStream` reaches them by `getModuleByPin()`.
 

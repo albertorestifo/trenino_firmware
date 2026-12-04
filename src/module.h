@@ -74,6 +74,17 @@ public:
         return false;
     }
 
+    // Input faults (Protocol::INPUT_FAULT_*). Returns true and sets `code`
+    // when the fault state changed since the last call (code NONE once it is
+    // fixed). With `repeat`, also returns the current fault unchanged (so a
+    // host that missed it learns of it). Default: never faulty.
+    virtual bool takeFault(uint8_t& code, bool repeat)
+    {
+        (void)code;
+        (void)repeat;
+        return false;
+    }
+
     // Get the module type
     virtual ModuleType getType() const = 0;
 

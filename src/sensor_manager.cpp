@@ -1,6 +1,7 @@
 #include "sensor_manager.h"
 #include "gauge_module.h"
 #include "mt6701_module.h"
+#include <new>
 
 namespace ModuleManager {
 
@@ -55,15 +56,15 @@ bool applyConfiguration(const ConfigManager::ModuleConfig* modules, uint8_t modu
         // Create module based on input type
         switch (config.module_type) {
         case Protocol::MODULE_TYPE_ANALOG:
-            module = new Modules::AnalogSensor(config.analog.pin, config.analog.hysteresis, config.analog.smoothing);
+            module = new (std::nothrow) Modules::AnalogSensor(config.analog.pin, config.analog.hysteresis, config.analog.smoothing);
             break;
 
         case Protocol::MODULE_TYPE_BUTTON:
-            module = new Modules::ButtonSensor(config.button.pin, config.button.debounce);
+            module = new (std::nothrow) Modules::ButtonSensor(config.button.pin, config.button.debounce);
             break;
 
         case Protocol::MODULE_TYPE_MATRIX:
-            module = new Modules::MatrixSensor(
+            module = new (std::nothrow) Modules::MatrixSensor(
                 config.matrix.num_row_pins,
                 config.matrix.num_col_pins,
                 config.matrix.pins, // row pins
@@ -71,18 +72,18 @@ bool applyConfiguration(const ConfigManager::ModuleConfig* modules, uint8_t modu
             break;
 
         case Protocol::MODULE_TYPE_HT16K33:
-            module = new Modules::HT16K33Module(
+            module = new (std::nothrow) Modules::HT16K33Module(
                 config.ht16k33.i2c_address,
                 config.ht16k33.brightness,
                 config.ht16k33.num_digits);
             break;
 
         case Protocol::MODULE_TYPE_GAUGE:
-            module = new Modules::GaugeModule(config.gauge);
+            module = new (std::nothrow) Modules::GaugeModule(config.gauge);
             break;
 
         case Protocol::MODULE_TYPE_MT6701:
-            module = new Modules::MT6701Module(
+            module = new (std::nothrow) Modules::MT6701Module(
                 config.mt6701.i2c_address,
                 config.mt6701.pin,
                 config.mt6701.hysteresis,
@@ -94,7 +95,21 @@ bool applyConfiguration(const ConfigManager::ModuleConfig* modules, uint8_t modu
             continue;
         }
 
-        if (module != nullptr) {
+        if (module == nullptr) {
+            // Out of memory. Plain `new` would run the constructor at address
+            // 0 (the compiler assumes it cannot fail) and wreck the registers.
+            if (g_init_error_count < MAX_MODULES) {
+                InitError err;
+                err.type = (Modules::ModuleType)config.module_type;
+                err.i2c_address = 0;
+                err.pin = 0;
+                err.error_code = 0; // init_failed
+                g_init_errors[g_init_error_count++] = err;
+            }
+            continue;
+        }
+
+        {
             bool ok = module->begin();
 
             if (!ok && g_init_error_count < MAX_MODULES) {
@@ -148,6 +163,18 @@ bool getNextRawSample(Modules::Reading& sample)
     // At most one per module per scan, so no round-robin is needed.
     for (uint8_t i = 0; i < g_module_count; i++) {
         if (g_modules[i] != nullptr && g_modules[i]->getRawSample(sample)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool getNextFault(uint8_t& cursor, uint8_t& pin, uint8_t& code, bool repeat)
+{
+    while (cursor < g_module_count) {
+        Modules::IModule* module = g_modules[cursor++];
+        if (module != nullptr && module->takeFault(code, repeat)) {
+            pin = module->getPin();
             return true;
         }
     }

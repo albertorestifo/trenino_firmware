@@ -67,6 +67,7 @@ All messages start with a 1-byte message type.
 | ZeroGauge | 19 | Host → Device | Re-zero an X27 gauge (3.3.0) |
 | SetRawStream | 20 | Host → Device | Turn an analog input's raw stream on or off (3.5.0) |
 | RawSample | 21 | Device → Host | One unfiltered value of an analog input (3.5.0) |
+| InputFault | 22 | Device → Host | An input went faulty, or works again (3.6.0) |
 
 ## Message Definitions
 
@@ -80,7 +81,7 @@ All messages start with a 1-byte message type.
 |-------|-------------|
 | flags | Optional. Bit 0 (`0x01`): reply with the board id. Other bits are reserved, send 0. |
 
-The firmware has always ignored bytes after `request_id`, so a host can send `flags` to any firmware version. Firmware that knows the flag (the release after 3.5.0) answers with the 13-byte IdentityResponse; older firmware answers with the 12-byte form. A host that sends 5 bytes always gets the 12-byte form.
+The firmware has always ignored bytes after `request_id`, so a host can send `flags` to any firmware version. Firmware that knows the flag (3.6.0 and later) answers with the 13-byte IdentityResponse; older firmware answers with the 12-byte form. A host that sends 5 bytes always gets the 12-byte form.
 
 ### IdentityResponse (1)
 
@@ -346,6 +347,24 @@ While the stream of an input is on, the device sends every tick value of it as `
 ```
 
 One tick value (see [Analog filter](#analog-filter)) of an input whose raw stream is on: the sampler's output before the filter core, in the same counts as `InputValue`. About 250 per second per input, one per tick; fewer when the main loop is slower than 4 ms.
+
+### InputFault (22)
+
+```
+[type: u8 = 22] [pin: u8] [code: u8]
+```
+
+An input on `pin` (the pin it reports `InputValue` under) went faulty, or works again. Exactly 3 bytes. Sent when the state changes, and again every 2 s for every input that is still faulty, so a host that connects (or starts listening) later learns of it. While an input is faulty the device sends no `InputValue` or `RawSample` for it, keep-alive included.
+
+| code | Meaning | Detected by |
+|------|---------|-------------|
+| 0 | Works again | |
+| 1 | Open: nothing on the analog pin (signal wire off) | Analog input (type 0), AVR boards, pins with a pull-up |
+| 2 | Not responding: the I2C sensor does not answer | MT6701 (type 8): missing at start, or 3 failed reads in a row |
+
+**Open-wire probe (code 1).** On its first scan and every 100 ms after, each analog input reads its pin twice more, outside the filter: once right after the ADC's sample-and-hold capacitor was emptied through the 0 V channel, and once with the pin's internal pull-up on (after 50 µs, so a cable left on the pin charges). The scan after a probe is dropped from the filter. A wired potentiometer is not pulled to the top rail unless it already reads near it: its source resistance is at most a quarter of its track (25 kΩ for 100 kΩ), so the pull-up cannot lift a pot reading 870 or less to the rail. A probe is open when the pull-up takes the pin to the rail (990 or more) and it rose at least 250 counts from the discharge, or the sample before it read 870 or less; wired when the pin stays below 990, or rises at most 150 with no open probe pending; otherwise undecided. After an open probe, the pull-up has charged any cable left on the pin, so a pin still at the rail counts as open again: only leaving the rail proves a wire. From the first open probe the input sends nothing, until a wired probe. After 3 open probes in a row it is reported open. After 5 wired probes in a row it works again: code 0, and the current value is sent at once. A pin that floats near the top rail with a cable still on it cannot be told from a pot at its top end, and a broken ground or 5 V wire is not caught here either: the pin then reads a steady rail, which only the host can tell from a lever at its end stop (it knows the calibrated range). The pull-up current briefly flows through the pot, which is harmless. Not available on A6/A7 of a Nano (no pull-up) or on non-AVR boards; those inputs never report code 1.
+
+A new configuration starts every input at code 0 without sending it, so hosts drop the faults they hold for a device when they send `Configure` or receive `ConfigurationStored`. Hosts before this message log it as unknown (about one line every 2 s per faulty input) and otherwise ignore it.
 
 ## Analog filter
 

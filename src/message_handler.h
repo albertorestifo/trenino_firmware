@@ -11,6 +11,9 @@ namespace MessageHandler {
 // Heartbeat interval in milliseconds
 constexpr unsigned long HEARTBEAT_INTERVAL_MS = 2000;
 
+// Active input faults are sent again this often (see update()).
+constexpr uint16_t FAULT_REPEAT_MS = 2000;
+
 // Receive buffer for one COBS frame. The largest message the host sends is a
 // matrix Configure (26 bytes decoded, 28 framed), so 64 leaves headroom while
 // sparing 192 bytes of RAM over the library default of 256. PacketSerial also
@@ -55,5 +58,9 @@ void sendInputValue(const Modules::Reading& reading);
 void sendRawSample(const Modules::Reading& sample);
 void sendHeartbeat();
 void sendModuleError(uint8_t i2c_address, uint8_t error_code);
+
+// InputFault for every input whose fault state changed and, with repeat, for
+// every input that is faulty now.
+void sendInputFaults(bool repeat);
 
 } // namespace MessageHandler

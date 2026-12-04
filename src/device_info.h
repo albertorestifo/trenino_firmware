@@ -4,7 +4,7 @@
 
 // Device version (semantic versioning)
 constexpr uint8_t DEVICE_VERSION_MAJOR = 3;
-constexpr uint8_t DEVICE_VERSION_MINOR = 5;
+constexpr uint8_t DEVICE_VERSION_MINOR = 6;
 constexpr uint8_t DEVICE_VERSION_PATCH = 0;
 
 // Board this image was built for, reported in IdentityResponse (Protocol::BOARD_*).

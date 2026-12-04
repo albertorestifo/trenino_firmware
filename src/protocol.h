@@ -26,6 +26,12 @@ constexpr uint8_t MESSAGE_TYPE_SET_GAUGE_POSITION = 18;
 constexpr uint8_t MESSAGE_TYPE_ZERO_GAUGE = 19;
 constexpr uint8_t MESSAGE_TYPE_SET_RAW_STREAM = 20; // 3.5.0
 constexpr uint8_t MESSAGE_TYPE_RAW_SAMPLE = 21; // 3.5.0
+constexpr uint8_t MESSAGE_TYPE_INPUT_FAULT = 22; // 3.6.0
+
+// InputFault codes
+constexpr uint8_t INPUT_FAULT_NONE = 0; // the input works again
+constexpr uint8_t INPUT_FAULT_OPEN = 1; // analog input with nothing on its pin (signal wire off)
+constexpr uint8_t INPUT_FAULT_NO_RESPONSE = 2; // I2C sensor (MT6701) does not answer
 
 // Module Type constants for Configure message
 constexpr uint8_t MODULE_TYPE_ANALOG = 0;
@@ -381,6 +387,18 @@ struct RawSample {
     bool decode(const uint8_t* buffer, size_t length);
 };
 
+// InputFault - device reports that an input went faulty, or works again
+// (code INPUT_FAULT_NONE). While an input is faulty the device sends no
+// InputValue or RawSample for it. Sent when the state changes, and again
+// every 2 s while it is faulty. Exactly 3 bytes.
+struct InputFault {
+    uint8_t pin;
+    uint8_t code;
+
+    size_t encode(uint8_t* buffer, size_t buffer_size) const;
+    bool decode(const uint8_t* buffer, size_t length);
+};
+
 // Generic message union for decoding
 struct Message {
     uint8_t message_type;
@@ -404,6 +422,7 @@ struct Message {
         ZeroGauge zero_gauge;
         SetRawStream set_raw_stream;
         RawSample raw_sample;
+        InputFault input_fault;
     };
 
     Message()
@@ -465,6 +484,8 @@ struct Message {
     bool isSetRawStream() const { return message_type == MESSAGE_TYPE_SET_RAW_STREAM; }
 
     bool isRawSample() const { return message_type == MESSAGE_TYPE_RAW_SAMPLE; }
+
+    bool isInputFault() const { return message_type == MESSAGE_TYPE_INPUT_FAULT; }
 };
 
 } // namespace Protocol

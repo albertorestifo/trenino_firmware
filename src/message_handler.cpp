@@ -94,6 +94,23 @@ void update()
     while (ModuleManager::getNextRawSample(reading)) {
         sendRawSample(reading);
     }
+
+    // Changes at once; every fault still active again every FAULT_REPEAT_MS,
+    // so a host that connected (or started listening) later learns of it.
+    static uint16_t last_repeat_ms = 0;
+    uint16_t now = (uint16_t)millis();
+    bool repeat = (uint16_t)(now - last_repeat_ms) >= FAULT_REPEAT_MS;
+    if (repeat) last_repeat_ms = now;
+    sendInputFaults(repeat);
+}
+
+void sendInputFaults(bool repeat)
+{
+    uint8_t cursor = 0;
+    Protocol::InputFault msg;
+    while (ModuleManager::getNextFault(cursor, msg.pin, msg.code, repeat)) {
+        sendMessage(msg);
+    }
 }
 
 void handleIdentityRequest(uint32_t request_id, uint8_t flags)

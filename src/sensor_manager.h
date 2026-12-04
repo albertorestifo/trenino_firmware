@@ -41,6 +41,12 @@ bool getNextReading(Modules::Reading& reading);
 // Returns false when there is none.
 bool getNextRawSample(Modules::Reading& sample);
 
+// Input faults to report as InputFault (pin, Protocol::INPUT_FAULT_* code),
+// one per call. Start `cursor` at 0; returns false when every module was
+// asked. The faults that changed since the last pass and, with `repeat`,
+// every input that is faulty now.
+bool getNextFault(uint8_t& cursor, uint8_t& pin, uint8_t& code, bool repeat);
+
 // Get sensor by pin number
 // Returns nullptr if not found
 Modules::IModule* getModuleByPin(uint8_t pin);

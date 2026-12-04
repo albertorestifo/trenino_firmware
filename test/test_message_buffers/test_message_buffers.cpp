@@ -29,6 +29,7 @@ void test_every_device_message_fits_the_tx_buffer()
     TEST_ASSERT_TRUE(encodedSize(Heartbeat()) > 0);
     TEST_ASSERT_TRUE(encodedSize(ModuleError()) > 0);
     TEST_ASSERT_TRUE(encodedSize(RawSample()) > 0);
+    TEST_ASSERT_TRUE(encodedSize(InputFault()) > 0);
 }
 
 // PacketSerial keeps at most RX_BUFFER_SIZE - 1 framed bytes (the 0x00
