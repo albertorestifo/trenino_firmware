@@ -76,8 +76,8 @@ public:
 
     // Input faults (Protocol::INPUT_FAULT_*). Returns true and sets `code`
     // when the fault state changed since the last call (code NONE once it is
-    // fixed). With `repeat`, returns the current fault if there is one,
-    // changed or not (for a host that just connected). Default: never faulty.
+    // fixed). With `repeat`, also returns the current fault unchanged (so a
+    // host that missed it learns of it). Default: never faulty.
     virtual bool takeFault(uint8_t& code, bool repeat)
     {
         (void)code;

@@ -28,7 +28,7 @@ public:
     {
         bool changed = pending_;
         pending_ = false;
-        if (repeat ? code_ == 0 : !changed) return false;
+        if (!changed && !(repeat && code_ != 0)) return false;
         code = code_;
         return true;
     }

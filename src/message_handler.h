@@ -11,6 +11,9 @@ namespace MessageHandler {
 // Heartbeat interval in milliseconds
 constexpr unsigned long HEARTBEAT_INTERVAL_MS = 2000;
 
+// Active input faults are sent again this often (see update()).
+constexpr uint16_t FAULT_REPEAT_MS = 2000;
+
 // Initialize message handler
 void init(PacketSerial_<COBS>* serial);
 
@@ -44,8 +47,8 @@ void sendRawSample(const Modules::Reading& sample);
 void sendHeartbeat();
 void sendModuleError(uint8_t i2c_address, uint8_t error_code);
 
-// InputFault for every input whose fault state changed (or, with repeat,
-// that is faulty now).
+// InputFault for every input whose fault state changed and, with repeat, for
+// every input that is faulty now.
 void sendInputFaults(bool repeat);
 
 } // namespace MessageHandler

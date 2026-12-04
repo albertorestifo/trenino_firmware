@@ -332,6 +332,18 @@ void test_fault_state_repeat_consumes_pending_change()
     TEST_ASSERT_FALSE(f.take(code, false)); // already sent by the repeat
 }
 
+void test_fault_state_repeat_still_delivers_a_recovery()
+{
+    FaultState f;
+    uint8_t code = 99;
+    f.set(1);
+    f.take(code, false);
+    f.set(0);
+    TEST_ASSERT_TRUE(f.take(code, true));
+    TEST_ASSERT_EQUAL_UINT8(0, code);
+    TEST_ASSERT_FALSE(f.take(code, true));
+}
+
 void test_analog_sensor_probes_every_100_ms()
 {
     AnalogSensor sensor(A0, 3, 5);
@@ -457,6 +469,7 @@ int main(int argc, char** argv)
     RUN_TEST(test_open_wire_detector_clears_after_five_connected_probes);
     RUN_TEST(test_fault_state_reports_changes_once);
     RUN_TEST(test_fault_state_repeat_consumes_pending_change);
+    RUN_TEST(test_fault_state_repeat_still_delivers_a_recovery);
     RUN_TEST(test_analog_sensor_probes_every_100_ms);
     RUN_TEST(test_analog_sensor_wired_pot_has_no_fault);
     RUN_TEST(test_analog_sensor_open_wire_is_silenced_then_reported);

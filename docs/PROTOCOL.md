@@ -331,7 +331,7 @@ One tick value (see [Analog filter](#analog-filter)) of an input whose raw strea
 [type: u8 = 22] [pin: u8] [code: u8]
 ```
 
-An input on `pin` (the pin it reports `InputValue` under) went faulty, or works again. Exactly 3 bytes. Sent when the state changes, and again for every input that is faulty right after each `IdentityRequest` (after its `IdentityResponse` and `ModuleError`s). While an input is faulty the device sends no `InputValue` or `RawSample` for it, keep-alive included.
+An input on `pin` (the pin it reports `InputValue` under) went faulty, or works again. Exactly 3 bytes. Sent when the state changes, and again every 2 s for every input that is still faulty, so a host that connects (or starts listening) later learns of it. While an input is faulty the device sends no `InputValue` or `RawSample` for it, keep-alive included.
 
 | code | Meaning | Detected by |
 |------|---------|-------------|

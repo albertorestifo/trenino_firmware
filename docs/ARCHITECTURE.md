@@ -31,7 +31,7 @@ src/
 - `getModuleByI2CAddress(addr)` for I2C modules
 - `getInitErrors(out, max)` — drained by `MessageHandler` after `applyConfiguration` to emit `ModuleError` messages
 - `getNextReading(r)` and `getNextRawSample(r)` — drained by `MessageHandler::update()` into `InputValue` and `RawSample` messages
-- `getNextFault(cursor, pin, code, repeat)` — input fault changes (`IModule::takeFault`), sent as `InputFault`; with `repeat`, every active fault, after each `IdentityRequest`
+- `getNextFault(cursor, pin, code, repeat)` — input fault changes (`IModule::takeFault`), sent as `InputFault`; with `repeat` (every 2 s), every active fault too
 
 Modules are created with `new (std::nothrow)`: on AVR a plain `new` that runs out of memory constructs the object at address 0. `BootloaderTouch` (main loop) handles the 1200-baud reset into the bootloader on native-USB boards; see `bootloader_touch.h`.
 

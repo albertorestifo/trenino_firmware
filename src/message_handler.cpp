@@ -99,7 +99,13 @@ void update()
         sendRawSample(reading);
     }
 
-    sendInputFaults(false);
+    // Changes at once; every fault still active again every FAULT_REPEAT_MS,
+    // so a host that connected (or started listening) later learns of it.
+    static uint16_t last_repeat_ms = 0;
+    uint16_t now = (uint16_t)millis();
+    bool repeat = (uint16_t)(now - last_repeat_ms) >= FAULT_REPEAT_MS;
+    if (repeat) last_repeat_ms = now;
+    sendInputFaults(repeat);
 }
 
 void sendInputFaults(bool repeat)
@@ -127,9 +133,6 @@ void handleIdentityRequest(uint32_t request_id)
     for (uint8_t i = 0; i < error_count; i++) {
         sendModuleError(errors[i].i2c_address, errors[i].error_code);
     }
-
-    // A host that just connected has not seen the faults found before.
-    sendInputFaults(true);
 }
 
 void handleConfigure(const Protocol::Configure& cfg)

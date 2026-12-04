@@ -371,8 +371,8 @@ struct RawSample {
 
 // InputFault - device reports that an input went faulty, or works again
 // (code INPUT_FAULT_NONE). While an input is faulty the device sends no
-// InputValue or RawSample for it. Sent when the state changes, and again for
-// every faulty input after each IdentityRequest. Exactly 3 bytes.
+// InputValue or RawSample for it. Sent when the state changes, and again
+// every 2 s while it is faulty. Exactly 3 bytes.
 struct InputFault {
     uint8_t pin;
     uint8_t code;
