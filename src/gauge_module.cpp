@@ -119,12 +119,14 @@ void GaugeModule::setTarget(uint16_t position)
 {
     GaugeHal::Critical lock;
     motion_.setTarget(position);
+    GaugeScheduler::wake();
 }
 
 void GaugeModule::zero()
 {
     GaugeHal::Critical lock;
     motion_.zero();
+    GaugeScheduler::wake();
 }
 
 bool GaugeModule::usesPin(uint8_t pin) const
@@ -148,7 +150,7 @@ GAUGE_IRAM void GaugeModule::writeCoils()
     }
 }
 
-GAUGE_IRAM void GaugeModule::tick()
+GAUGE_IRAM bool GaugeModule::tick()
 {
     // A STEP pulse spans one whole tick (100 us), far above the VID6606's
     // 450 ns minimum, and Motion never steps on two ticks in a row, so the low
@@ -179,6 +181,9 @@ GAUGE_IRAM void GaugeModule::tick()
         dir_written_ = motion_.direction();
         GaugeHal::write(out_[1], physical(dir_written_) > 0);
     }
+
+    // STEP raised this tick must be lowered on the next one
+    return step_high_ || !motion_.isIdle();
 }
 
 void GaugeModule::releaseOutputs()

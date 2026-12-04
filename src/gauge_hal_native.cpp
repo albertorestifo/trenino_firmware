@@ -9,6 +9,7 @@ uint8_t g_mock_pin_level[MOCK_PINS];
 uint32_t g_mock_pin_writes[MOCK_PINS];
 bool g_mock_timer_running = false;
 uint32_t g_mock_timer_starts = 0;
+bool g_mock_tick_paused = false;
 uint32_t g_mock_delay_ms = 0;
 
 void mockReset()
@@ -19,6 +20,7 @@ void mockReset()
     }
     g_mock_timer_running = false;
     g_mock_timer_starts = 0;
+    g_mock_tick_paused = false;
     g_mock_delay_ms = 0;
 }
 
@@ -39,6 +41,7 @@ void startTimer()
 {
     g_mock_timer_running = true;
     g_mock_timer_starts++;
+    g_mock_tick_paused = false;
 }
 
 void stopTimer()

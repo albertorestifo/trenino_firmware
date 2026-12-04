@@ -335,6 +335,85 @@ void test_vid6606_zero_sweep_runs_at_100_degrees_per_second()
     TEST_ASSERT_UINT32_WITHIN(20, Gauge::TICK_HZ, ticks);
 }
 
+// Ticks the way the timer interrupt does: not at all while paused.
+static void hwTicks(int n)
+{
+    for (int t = 0; t < n; t++) {
+        if (!g_mock_tick_paused) GaugeScheduler::tick();
+    }
+}
+
+void test_tick_pauses_at_rest_and_wakes_on_new_work()
+{
+    GaugeModule g(vid(8, 7));
+    g.begin();
+    TEST_ASSERT_FALSE(g_mock_tick_paused); // zero sweep pending
+    hwTicks(200000);
+    TEST_ASSERT_TRUE(g_mock_tick_paused);
+    TEST_ASSERT_TRUE(g.motion().isIdle());
+
+    g.setTarget(50);
+    TEST_ASSERT_FALSE(g_mock_tick_paused);
+    hwTicks(200000);
+    TEST_ASSERT_TRUE(g_mock_tick_paused);
+    TEST_ASSERT_EQUAL_INT32(50, g.motion().position());
+    TEST_ASSERT_EQUAL_UINT8(0, g_mock_pin_level[8]); // STEP lowered before pausing
+    TEST_ASSERT_EQUAL_UINT8(1, g_mock_pin_level[7]);
+
+    // Same target again: one tick finds nothing to do and pauses again
+    g.setTarget(50);
+    TEST_ASSERT_FALSE(g_mock_tick_paused);
+    hwTicks(1);
+    TEST_ASSERT_TRUE(g_mock_tick_paused);
+
+    g.setTarget(10); // back toward the stop: DIR flips before the first step
+    hwTicks(200000);
+    TEST_ASSERT_EQUAL_INT32(10, g.motion().position());
+    TEST_ASSERT_EQUAL_UINT8(0, g_mock_pin_level[7]);
+
+    g.zero();
+    TEST_ASSERT_FALSE(g_mock_tick_paused);
+    hwTicks(400000);
+    TEST_ASSERT_TRUE(g_mock_tick_paused);
+    TEST_ASSERT_EQUAL_INT32(10, g.motion().position()); // re-zeroed, then back to its target
+}
+
+void test_tick_keeps_running_while_any_gauge_moves()
+{
+    GaugeModule a(vid(8, 7));
+    a.begin();
+    hwTicks(200000);
+    TEST_ASSERT_TRUE(g_mock_tick_paused);
+
+    // A gauge added while the tick is paused wakes it for its zero sweep
+    GaugeModule b(direct(20, 21, 22, 23));
+    b.begin();
+    TEST_ASSERT_FALSE(g_mock_tick_paused);
+    a.setTarget(3000);
+    hwTicks(10);
+    TEST_ASSERT_FALSE(g_mock_tick_paused);
+    hwTicks(400000);
+    TEST_ASSERT_TRUE(g_mock_tick_paused);
+    TEST_ASSERT_EQUAL_INT32(3000, a.motion().position());
+    TEST_ASSERT_TRUE(b.motion().isIdle());
+}
+
+void test_suspended_tick_is_not_woken()
+{
+    GaugeModule g(vid(8, 7));
+    g.begin();
+    hwTicks(200000);
+    GaugeScheduler::suspend();
+    TEST_ASSERT_FALSE(g_mock_timer_running);
+    g.setTarget(20); // must not unmask a stopped timer's interrupt
+    TEST_ASSERT_TRUE(g_mock_tick_paused);
+    GaugeScheduler::resume();
+    TEST_ASSERT_TRUE(g_mock_timer_running);
+    TEST_ASSERT_FALSE(g_mock_tick_paused);
+    hwTicks(200000);
+    TEST_ASSERT_EQUAL_INT32(20, g.motion().position());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -356,5 +435,8 @@ int main()
     RUN_TEST(test_vid6606_without_reset_keeps_its_phase_across_reconfigure);
     RUN_TEST(test_vid6606_with_reset_starts_from_phase_zero);
     RUN_TEST(test_vid6606_zero_sweep_runs_at_100_degrees_per_second);
+    RUN_TEST(test_tick_pauses_at_rest_and_wakes_on_new_work);
+    RUN_TEST(test_tick_keeps_running_while_any_gauge_moves);
+    RUN_TEST(test_suspended_tick_is_not_woken);
     return UNITY_END();
 }

@@ -65,8 +65,16 @@ namespace ConfigManager {
 // Global state
 ConfigState g_config_state;
 uint32_t g_current_config_id = 0;
-static ModuleConfig g_current_modules[MAX_MODULES];
 static uint8_t g_current_num_modules = 0;
+// True once a Configure has started writing the shared array and none has
+// completed since: the current modules there may be partly overwritten.
+static bool g_staging_dirty = false;
+
+// The current configuration lives in the staging area (see getCurrentConfig)
+static inline ModuleConfig* currentModules()
+{
+    return g_config_state.getModules();
+}
 
 void init()
 {
@@ -111,6 +119,7 @@ bool handleConfigure(const Protocol::Configure& cfg, bool& complete, bool& error
             error = true;
             return true; // Invalid total_parts
         }
+        g_staging_dirty = true;
         g_config_state.start(cfg.config_id, cfg.total_parts);
     } else {
         // Check if this is for the same configuration
@@ -121,6 +130,7 @@ bool handleConfigure(const Protocol::Configure& cfg, bool& complete, bool& error
                 error = true;
                 return true;
             }
+            g_staging_dirty = true;
             g_config_state.start(cfg.config_id, cfg.total_parts);
         }
     }
@@ -151,9 +161,7 @@ bool handleConfigure(const Protocol::Configure& cfg, bool& complete, bool& error
         // Update current configuration
         g_current_config_id = g_config_state.getConfigId();
         g_current_num_modules = g_config_state.getNumModules();
-        for (uint8_t i = 0; i < g_current_num_modules; i++) {
-            g_current_modules[i] = g_config_state.getModules()[i];
-        }
+        g_staging_dirty = false;
 
         // Reset state
         g_config_state.reset();
@@ -204,43 +212,7 @@ void storeToEEPROM(uint32_t config_id, const ModuleConfig* modules, uint8_t num_
         eeprom_put(addr, modules[i].module_type);
         addr += sizeof(uint8_t);
 
-        switch (modules[i].module_type) {
-        case Protocol::MODULE_TYPE_ANALOG:
-            eeprom_put(addr++, modules[i].analog.pin);
-            eeprom_put(addr++, modules[i].analog.hysteresis);
-            eeprom_put(addr++, modules[i].analog.smoothing);
-            break;
-
-        case Protocol::MODULE_TYPE_BUTTON:
-            eeprom_put(addr, modules[i].button.pin);
-            addr += sizeof(uint8_t);
-            eeprom_put(addr, modules[i].button.debounce);
-            addr += sizeof(uint8_t);
-            break;
-
-        case Protocol::MODULE_TYPE_MATRIX: {
-            eeprom_put(addr, modules[i].matrix.num_row_pins);
-            addr += sizeof(uint8_t);
-            eeprom_put(addr, modules[i].matrix.num_col_pins);
-            addr += sizeof(uint8_t);
-            uint8_t total_pins = modules[i].matrix.num_row_pins + modules[i].matrix.num_col_pins;
-            for (uint8_t p = 0; p < total_pins; p++) {
-                eeprom_put(addr, modules[i].matrix.pins[p]);
-                addr += sizeof(uint8_t);
-            }
-            break;
-        }
-
-        case Protocol::MODULE_TYPE_HT16K33:
-            eeprom_put(addr, modules[i].ht16k33.i2c_address);
-            addr += sizeof(uint8_t);
-            eeprom_put(addr, modules[i].ht16k33.brightness);
-            addr += sizeof(uint8_t);
-            eeprom_put(addr, modules[i].ht16k33.num_digits);
-            addr += sizeof(uint8_t);
-            break;
-
-        case Protocol::MODULE_TYPE_GAUGE: {
+        if (modules[i].module_type == Protocol::MODULE_TYPE_GAUGE) {
             // Field by field: the struct has padding on some compilers.
             const Protocol::GaugeConfig& g = modules[i].gauge;
             eeprom_put(addr++, g.driver);
@@ -254,15 +226,12 @@ void storeToEEPROM(uint32_t config_id, const ModuleConfig* modules, uint8_t num_
             eeprom_put16(addr, g.acceleration);
             addr += 2;
             eeprom_put(addr++, g.flags);
-            break;
-        }
-
-        case Protocol::MODULE_TYPE_MT6701:
-            eeprom_put(addr++, modules[i].mt6701.i2c_address);
-            eeprom_put(addr++, modules[i].mt6701.pin);
-            eeprom_put(addr++, modules[i].mt6701.hysteresis);
-            eeprom_put(addr++, modules[i].mt6701.smoothing);
-            break;
+        } else {
+            const ModuleConfig& m = modules[i];
+            const uint8_t* p = &m.matrix.num_row_pins; // largest all-byte member
+            for (uint8_t n = bytePayloadLen(m.module_type, m.matrix.num_row_pins, m.matrix.num_col_pins); n > 0; n--) {
+                eeprom_put(addr++, *p++);
+            }
         }
     }
 
@@ -315,64 +284,17 @@ bool loadFromEEPROM()
     // Read input configurations (variable size based on type)
     int addr = EEPROM_INPUTS_ADDR;
     for (uint8_t i = 0; i < g_current_num_modules; i++) {
-        eeprom_get(addr, g_current_modules[i].module_type);
-        addr += sizeof(uint8_t);
+        ModuleConfig& m = currentModules()[i];
+        eeprom_get(addr++, m.module_type);
 
-        switch (g_current_modules[i].module_type) {
-        case Protocol::MODULE_TYPE_ANALOG: {
-            ModuleConfig& m = g_current_modules[i];
-            eeprom_get(addr++, m.analog.pin);
-            if (convert) {
-                addr++; // sensitivity
-                m.analog.hysteresis = Protocol::FILTER_DEFAULT_HYSTERESIS;
-                m.analog.smoothing = Protocol::FILTER_DEFAULT_SMOOTHING;
-            } else {
-                eeprom_get(addr++, m.analog.hysteresis);
-                eeprom_get(addr++, m.analog.smoothing);
-            }
-            if (!Protocol::isValidFilterConfig(m.analog.hysteresis, m.analog.smoothing)) {
-                return false;
-            }
-            break;
-        }
-
-        case Protocol::MODULE_TYPE_BUTTON:
-            eeprom_get(addr, g_current_modules[i].button.pin);
-            addr += sizeof(uint8_t);
-            eeprom_get(addr, g_current_modules[i].button.debounce);
-            addr += sizeof(uint8_t);
-            break;
-
-        case Protocol::MODULE_TYPE_MATRIX: {
-            eeprom_get(addr, g_current_modules[i].matrix.num_row_pins);
-            addr += sizeof(uint8_t);
-            eeprom_get(addr, g_current_modules[i].matrix.num_col_pins);
-            addr += sizeof(uint8_t);
-            uint16_t total_pins = (uint16_t)g_current_modules[i].matrix.num_row_pins + g_current_modules[i].matrix.num_col_pins;
-            if (total_pins > MAX_MATRIX_PINS) {
-                return false; // Invalid matrix config
-            }
-            for (uint8_t p = 0; p < total_pins; p++) {
-                eeprom_get(addr, g_current_modules[i].matrix.pins[p]);
-                addr += sizeof(uint8_t);
-            }
-            break;
-        }
-
-        case Protocol::MODULE_TYPE_HT16K33:
-            eeprom_get(addr, g_current_modules[i].ht16k33.i2c_address);
-            addr += sizeof(uint8_t);
-            eeprom_get(addr, g_current_modules[i].ht16k33.brightness);
-            addr += sizeof(uint8_t);
-            eeprom_get(addr, g_current_modules[i].ht16k33.num_digits);
-            addr += sizeof(uint8_t);
-            break;
-
+        uint8_t* p = &m.matrix.num_row_pins; // largest all-byte member
+        uint8_t n = 0;
+        switch (m.module_type) {
         case Protocol::MODULE_TYPE_GAUGE: {
-            Protocol::GaugeConfig& g = g_current_modules[i].gauge;
+            Protocol::GaugeConfig& g = m.gauge;
             eeprom_get(addr++, g.driver);
-            for (uint8_t p = 0; p < 4; p++) {
-                eeprom_get(addr++, g.pins[p]);
+            for (uint8_t k = 0; k < 4; k++) {
+                eeprom_get(addr++, g.pins[k]);
             }
             g.travel = eeprom_get16(addr);
             addr += 2;
@@ -384,42 +306,68 @@ bool loadFromEEPROM()
             if (!isUsableGauge(g)) {
                 return false; // Corrupt or unsupported gauge record
             }
-            break;
+            continue;
         }
 
-        case Protocol::MODULE_TYPE_MT6701: {
-            ModuleConfig& m = g_current_modules[i];
-            eeprom_get(addr++, m.mt6701.i2c_address);
-            eeprom_get(addr++, m.mt6701.pin);
-            if (convert) {
-                addr++; // sensitivity
-                m.mt6701.hysteresis = Protocol::FILTER_DEFAULT_HYSTERESIS;
-                m.mt6701.smoothing = Protocol::FILTER_DEFAULT_SMOOTHING;
-            } else {
-                eeprom_get(addr++, m.mt6701.hysteresis);
-                eeprom_get(addr++, m.mt6701.smoothing);
+        case Protocol::MODULE_TYPE_MATRIX:
+            eeprom_get(addr++, m.matrix.num_row_pins);
+            eeprom_get(addr++, m.matrix.num_col_pins);
+            if ((uint16_t)m.matrix.num_row_pins + m.matrix.num_col_pins > MAX_MATRIX_PINS) {
+                return false; // Invalid matrix config
             }
-            if (!Protocol::isValidMT6701Config(m.mt6701.i2c_address, m.mt6701.hysteresis, m.mt6701.smoothing)) {
-                return false;
+            p = m.matrix.pins;
+            n = m.matrix.num_row_pins + m.matrix.num_col_pins;
+            break;
+
+        case Protocol::MODULE_TYPE_ANALOG:
+        case Protocol::MODULE_TYPE_MT6701:
+            n = bytePayloadLen(m.module_type, 0, 0);
+            if (convert) {
+                // Format 5: one sensitivity byte where hysteresis and smoothing
+                // now are. Read what precedes it, then use the defaults.
+                for (n -= 2; n > 0; n--) {
+                    eeprom_get(addr++, *p++);
+                }
+                addr++; // sensitivity
+                *p++ = Protocol::FILTER_DEFAULT_HYSTERESIS;
+                *p = Protocol::FILTER_DEFAULT_SMOOTHING;
             }
             break;
-        }
+
+        case Protocol::MODULE_TYPE_BUTTON:
+        case Protocol::MODULE_TYPE_HT16K33:
+            n = bytePayloadLen(m.module_type, 0, 0);
+            break;
 
         default:
             return false; // Unknown input type
         }
+
+        for (; n > 0; n--) {
+            eeprom_get(addr++, *p++);
+        }
+
+        if (m.module_type == Protocol::MODULE_TYPE_ANALOG
+            && !Protocol::isValidFilterConfig(m.analog.hysteresis, m.analog.smoothing)) {
+            return false;
+        }
+        if (m.module_type == Protocol::MODULE_TYPE_MT6701
+            && !Protocol::isValidMT6701Config(m.mt6701.i2c_address, m.mt6701.hysteresis, m.mt6701.smoothing)) {
+            return false;
+        }
     }
 
-    if (countGauges(g_current_modules, g_current_num_modules) > Protocol::MAX_GAUGES
-        || gaugePinsConflict(g_current_modules, g_current_num_modules)) {
+    if (countGauges(currentModules(), g_current_num_modules) > Protocol::MAX_GAUGES
+        || gaugePinsConflict(currentModules(), g_current_num_modules)) {
         return false;
     }
 
     if (convert) {
         // Same config_id, so the host sees the controller as configured.
-        storeToEEPROM(g_current_config_id, g_current_modules, g_current_num_modules);
+        storeToEEPROM(g_current_config_id, currentModules(), g_current_num_modules);
     }
 
+    g_staging_dirty = false;
     return true;
 }
 
@@ -430,8 +378,8 @@ uint32_t getCurrentConfigId()
 
 const ModuleConfig* getCurrentConfig(uint8_t& num_modules)
 {
-    num_modules = g_current_num_modules;
-    return g_current_modules;
+    num_modules = g_staging_dirty ? 0 : g_current_num_modules;
+    return currentModules();
 }
 
 } // namespace ConfigManager

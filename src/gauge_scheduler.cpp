@@ -31,6 +31,7 @@ bool add(Modules::GaugeModule* gauge)
         if (g_count >= Protocol::MAX_GAUGES) return false;
         g_gauges[g_count] = gauge;
         g_count = g_count + 1;
+        wake(); // the new gauge starts with a zero sweep
     }
     if (g_count == 1) updateTimer();
     return true;
@@ -57,9 +58,16 @@ void remove(Modules::GaugeModule* gauge)
 
 GAUGE_IRAM void tick()
 {
+    bool busy = false;
     for (uint8_t i = 0; i < g_count; i++) {
-        g_gauges[i]->tick();
+        if (g_gauges[i]->tick()) busy = true;
     }
+    if (!busy) GaugeHal::pauseTick();
+}
+
+void wake()
+{
+    if (g_count > 0 && g_suspended == 0) GaugeHal::wakeTick();
 }
 
 void suspend()
