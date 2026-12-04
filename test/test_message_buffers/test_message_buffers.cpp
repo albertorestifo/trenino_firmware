@@ -20,6 +20,9 @@ static size_t encodedSize(const T& msg)
 void test_every_device_message_fits_the_tx_buffer()
 {
     TEST_ASSERT_TRUE(encodedSize(IdentityResponse()) > 0);
+    IdentityResponse with_board = IdentityResponse();
+    with_board.has_board = true;
+    TEST_ASSERT_EQUAL(13, encodedSize(with_board));
     TEST_ASSERT_TRUE(encodedSize(ConfigurationStored()) > 0);
     TEST_ASSERT_TRUE(encodedSize(ConfigurationError()) > 0);
     TEST_ASSERT_TRUE(encodedSize(InputValue()) > 0);

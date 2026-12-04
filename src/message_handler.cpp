@@ -49,7 +49,7 @@ void onPacketReceived(const uint8_t* buffer, size_t size)
 
     // Handle different message types
     if (msg.isIdentityRequest()) {
-        handleIdentityRequest(msg.identity_request.request_id);
+        handleIdentityRequest(msg.identity_request.request_id, msg.identity_request.flags);
     } else if (msg.isConfigure()) {
         handleConfigure(msg.configure);
     } else if (msg.isSetOutput()) {
@@ -96,10 +96,10 @@ void update()
     }
 }
 
-void handleIdentityRequest(uint32_t request_id)
+void handleIdentityRequest(uint32_t request_id, uint8_t flags)
 {
     uint32_t config_id = ConfigManager::getCurrentConfigId();
-    sendIdentityResponse(request_id, config_id);
+    sendIdentityResponse(request_id, config_id, (flags & Protocol::IDENTITY_FLAG_BOARD) != 0);
 
     // Drain any pending module-init errors and report them to the host.
     // This catches errors from the boot-time applyConfiguration() in setup()
@@ -191,7 +191,7 @@ void handleSetRawStream(const Protocol::SetRawStream& cmd)
     ModuleManager::setRawStream(cmd.pin, cmd.enable != 0);
 }
 
-void sendIdentityResponse(uint32_t request_id, uint32_t config_id)
+void sendIdentityResponse(uint32_t request_id, uint32_t config_id, bool with_board)
 {
     Protocol::IdentityResponse response;
     response.request_id = request_id;
@@ -199,6 +199,8 @@ void sendIdentityResponse(uint32_t request_id, uint32_t config_id)
     response.version_minor = DEVICE_VERSION_MINOR;
     response.version_patch = DEVICE_VERSION_PATCH;
     response.config_id = config_id;
+    response.has_board = with_board;
+    response.board = DEVICE_BOARD_ID;
 
     sendMessage(response);
 }
