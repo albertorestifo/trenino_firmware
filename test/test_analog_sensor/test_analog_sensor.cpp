@@ -280,24 +280,33 @@ void test_open_wire_detector_cable_left_on_the_pin_is_open()
 {
     // The cable's capacitance keeps the pin near where it was, so the
     // discharge barely shows; it last read low and the pull-up took it to
-    // the rail.
+    // the rail. From then on the cable stays charged near the rail.
     OpenWireDetector d;
-    for (uint8_t i = 0; i < 3; i++) d.probe(600, 900, 1023);
+    d.probe(600, 900, 1023);
+    TEST_ASSERT_TRUE(d.suspect());
+    d.probe(1000, 950, 1023); // rise 73: would look wired without the open probe
+    d.probe(1010, 850, 1023); // rise 173: undecided
     TEST_ASSERT_TRUE(d.faulty());
 }
 
-void test_open_wire_detector_undecided_probe_lifts_suspicion_only()
+void test_open_wire_detector_rail_after_open_probe_stays_suspect()
 {
     OpenWireDetector d;
     d.probe(1000, 300, 1023);
+    d.probe(1000, 900, 1023);
     TEST_ASSERT_TRUE(d.suspect());
-    d.probe(950, 800, 1000); // a 200-count rise to the rail from 950: undecided
-    TEST_ASSERT_FALSE(d.suspect()); // values flow again
+    d.probe(512, 512, 560); // left the rail: wired
+    TEST_ASSERT_FALSE(d.suspect());
 
+    // With no open probe pending, near the top is wired or undecided.
+    d.probe(1000, 900, 1023);
+    d.probe(950, 800, 1000);
+    TEST_ASSERT_FALSE(d.suspect());
+
+    // A confirmed fault only clears once the pin leaves the rail.
     for (uint8_t i = 0; i < 3; i++) d.probe(1000, 300, 1023);
-    TEST_ASSERT_TRUE(d.faulty());
     for (uint8_t i = 0; i < 4; i++) d.probe(512, 512, 560);
-    d.probe(950, 800, 1000); // undecided: stays faulty, and the wired count starts over
+    d.probe(1023, 1023, 1023); // back at the top: no proof, the wired count starts over
     TEST_ASSERT_TRUE(d.faulty());
     for (uint8_t i = 0; i < 4; i++) d.probe(512, 512, 560);
     TEST_ASSERT_TRUE(d.faulty());
@@ -505,7 +514,7 @@ int main(int argc, char** argv)
     RUN_TEST(test_open_wire_detector_needs_three_open_probes);
     RUN_TEST(test_open_wire_detector_connected_probe_clears_suspicion);
     RUN_TEST(test_open_wire_detector_wired_pot_extremes_are_not_open);
-    RUN_TEST(test_open_wire_detector_undecided_probe_lifts_suspicion_only);
+    RUN_TEST(test_open_wire_detector_rail_after_open_probe_stays_suspect);
     RUN_TEST(test_open_wire_detector_cable_left_on_the_pin_is_open);
     RUN_TEST(test_open_wire_detector_high_impedance_source_is_wired);
     RUN_TEST(test_open_wire_detector_clears_after_five_connected_probes);

@@ -53,9 +53,11 @@ private:
 // is caught too when it last read low:
 //   pulled to the rail, at least OPEN_RISE above the discharged reading; or
 //   pulled to the rail from a sample of at most LOW_BEFORE.
-// Wired: the pull-up does not reach the rail, or moves it by at most
-// CONNECTED_RISE. Anything else (a pot near the top rail with a long track)
-// is undecided.
+// Once a probe was open, a pin at the rail stays suspect: the pull-up charged
+// any cable on it. Wired: the pull-up does not reach the rail, or (with no
+// open probe pending) moves it by at most CONNECTED_RISE. Anything else (a
+// pot near the top rail with a long track) is undecided. A wired pot reading
+// near the top after an open wire is only cleared once it leaves the top.
 class OpenWireDetector {
 public:
     static constexpr uint16_t PULLED_HIGH = 990; // 10-bit counts
@@ -75,19 +77,20 @@ public:
     void probe(uint16_t before, uint16_t discharged, uint16_t pulled)
     {
         uint16_t rise = pulled > discharged ? (uint16_t)(pulled - discharged) : 0;
-        if (pulled >= PULLED_HIGH && (rise >= OPEN_RISE || before <= LOW_BEFORE)) {
+        bool at_rail = pulled >= PULLED_HIGH;
+        if (!at_rail) {
+            wired();
+        } else if (rise >= OPEN_RISE || before <= LOW_BEFORE || open_ > 0 || faulty_) {
+            // Open; or at the rail after an open probe. The pull-up of that probe
+            // charged any cable left on the pin, so its discharge no longer shows:
+            // only leaving the rail proves a wire again.
             connected_ = 0;
             if (open_ < FAULT_AFTER) open_++;
             if (open_ >= FAULT_AFTER) faulty_ = true;
-        } else if (pulled < PULLED_HIGH || rise <= CONNECTED_RISE) {
-            open_ = 0;
-            if (connected_ < CLEAR_AFTER) connected_++;
-            if (connected_ >= CLEAR_AFTER) faulty_ = false;
+        } else if (rise <= CONNECTED_RISE) {
+            wired();
         } else {
-            // Undecided: not open, so values flow again unless the fault is
-            // confirmed, but no evidence the wire is back either.
-            connected_ = 0;
-            if (!faulty_) open_ = 0;
+            connected_ = 0; // undecided
         }
     }
 
@@ -99,6 +102,13 @@ public:
     bool suspect() const { return faulty_ || open_ > 0; }
 
 private:
+    void wired()
+    {
+        open_ = 0;
+        if (connected_ < CLEAR_AFTER) connected_++;
+        if (connected_ >= CLEAR_AFTER) faulty_ = false;
+    }
+
     uint8_t open_;
     uint8_t connected_;
     bool faulty_;
