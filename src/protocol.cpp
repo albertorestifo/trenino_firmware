@@ -69,6 +69,13 @@ size_t IdentityRequest::encode(uint8_t* buffer, size_t buffer_size) const
     buffer[offset++] = (request_id >> 16) & 0xFF;
     buffer[offset++] = (request_id >> 24) & 0xFF;
 
+    if (flags != 0) {
+        if (buffer_size < REQUIRED_SIZE + 1) {
+            return 0;
+        }
+        buffer[offset++] = flags;
+    }
+
     return offset;
 }
 
@@ -89,6 +96,10 @@ bool IdentityRequest::decode(const uint8_t* buffer, size_t length)
     // request_id (u32) - little endian
     request_id = ((uint32_t)buffer[offset + 0] << 0) | ((uint32_t)buffer[offset + 1] << 8) | ((uint32_t)buffer[offset + 2] << 16) | ((uint32_t)buffer[offset + 3] << 24);
 
+    // Optional host flags (3.6.0). Older hosts send 5 bytes; any further
+    // bytes are ignored, as older firmware always did.
+    flags = length > REQUIRED_SIZE ? buffer[REQUIRED_SIZE] : 0;
+
     return true;
 }
 
@@ -96,8 +107,9 @@ bool IdentityRequest::decode(const uint8_t* buffer, size_t length)
 
 size_t IdentityResponse::encode(uint8_t* buffer, size_t buffer_size) const
 {
-    // 1 type + 4 request_id + 1 version_major + 1 version_minor + 1 version_patch + 4 config_id = 12
-    constexpr size_t REQUIRED_SIZE = 12;
+    // 1 type + 4 request_id + 1 version_major + 1 version_minor + 1 version_patch + 4 config_id = 12,
+    // plus 1 board byte when the host asked for it
+    const size_t REQUIRED_SIZE = has_board ? 13 : 12;
 
     if (buffer_size < REQUIRED_SIZE) {
         return 0; // Buffer too small
@@ -128,6 +140,10 @@ size_t IdentityResponse::encode(uint8_t* buffer, size_t buffer_size) const
     buffer[offset++] = (config_id >> 8) & 0xFF;
     buffer[offset++] = (config_id >> 16) & 0xFF;
     buffer[offset++] = (config_id >> 24) & 0xFF;
+
+    if (has_board) {
+        buffer[offset++] = board;
+    }
 
     return offset;
 }
@@ -161,6 +177,9 @@ bool IdentityResponse::decode(const uint8_t* buffer, size_t length)
 
     // config_id (u32) - little endian
     config_id = ((uint32_t)buffer[offset + 0] << 0) | ((uint32_t)buffer[offset + 1] << 8) | ((uint32_t)buffer[offset + 2] << 16) | ((uint32_t)buffer[offset + 3] << 24);
+
+    has_board = length > REQUIRED_SIZE;
+    board = has_board ? buffer[REQUIRED_SIZE] : BOARD_UNKNOWN;
 
     return true;
 }

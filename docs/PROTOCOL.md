@@ -73,13 +73,19 @@ All messages start with a 1-byte message type.
 ### IdentityRequest (0)
 
 ```
-[type: u8 = 0] [request_id: u32]
+[type: u8 = 0] [request_id: u32] [flags: u8, optional]
 ```
+
+| Field | Description |
+|-------|-------------|
+| flags | Optional. Bit 0 (`0x01`): reply with the board id. Other bits are reserved, send 0. |
+
+The firmware has always ignored bytes after `request_id`, so a host can send `flags` to any firmware version. Firmware that knows the flag (the release after 3.5.0) answers with the 13-byte IdentityResponse; older firmware answers with the 12-byte form. A host that sends 5 bytes always gets the 12-byte form.
 
 ### IdentityResponse (1)
 
 ```
-[type: u8 = 1] [request_id: u32] [version_major: u8] [version_minor: u8] [version_patch: u8] [config_id: u32]
+[type: u8 = 1] [request_id: u32] [version_major: u8] [version_minor: u8] [version_patch: u8] [config_id: u32] [board: u8, only if requested]
 ```
 
 | Field | Description |
@@ -87,6 +93,23 @@ All messages start with a 1-byte message type.
 | version_major | Major version number (semantic versioning) |
 | version_minor | Minor version number (semantic versioning) |
 | version_patch | Patch version number (semantic versioning) |
+| board | Present only when the request set flag bit 0. The board the running image was built for (table below). |
+
+Hosts must accept both lengths: 12 bytes (no board) and 13 bytes.
+
+| Board id | PlatformIO environment |
+|----------|------------------------|
+| 0 | Unknown (image built without `TRENINO_BOARD_ID`) |
+| 1 | `sparkfun_promicro16` |
+| 2 | `leonardo` |
+| 3 | `micro` |
+| 4 | `uno` |
+| 5 | `nanoatmega328new` |
+| 6 | `megaatmega2560` |
+| 7 | `due` |
+| 8 | `esp32dev` |
+
+Ids are never reused. Each environment sets its id with `-D TRENINO_BOARD_ID=n` in `platformio.ini`.
 
 ### Configure (2)
 
