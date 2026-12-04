@@ -95,7 +95,7 @@ The firmware has always ignored bytes after `request_id`, so a host can send `fl
 | version_patch | Patch version number (semantic versioning) |
 | board | Present only when the request set flag bit 0. The board the running image was built for (table below). |
 
-Hosts must accept both lengths: 12 bytes (no board) and 13 bytes.
+Hosts must accept 12 bytes (no board) and 13 or more, ignoring any bytes after `board` so the response can grow. A host that gets an id it does not know should treat the board as unknown rather than guess it from other hints such as the USB id.
 
 | Board id | PlatformIO environment |
 |----------|------------------------|
