@@ -47,6 +47,22 @@ private:
     // Debounce threshold
     uint8_t debounce_threshold;
 
+    // Next button to check for resendState(); MAX_BUTTONS when idle. Resent
+    // presses come after queued events and never displace them.
+    uint8_t resend_idx;
+    // Buttons still to resend: the held ones when resendState() ran, minus
+    // any whose new edge was queued since (that edge already says it).
+    uint8_t resend_pending[(MAX_BUTTONS + 7) / 8];
+    bool resendPending(uint8_t idx) const { return resend_pending[idx >> 3] & (1 << (idx & 7)); }
+    void setResendPending(uint8_t idx, bool on)
+    {
+        if (on) resend_pending[idx >> 3] |= (1 << (idx & 7));
+        else resend_pending[idx >> 3] &= ~(1 << (idx & 7));
+    }
+    // At most one resent press per scan, so a large matrix doesn't send dozens
+    // of frames in one loop pass and starve serial input on UART boards.
+    bool resent_this_scan;
+
 public:
     MatrixSensor(uint8_t rows, uint8_t cols,
                  const uint8_t* row_pin_array, const uint8_t* col_pin_array);
@@ -55,6 +71,7 @@ public:
     bool begin() override;
     void scan() override;
     Reading getReading() override;
+    void resendState() override;
     ModuleType getType() const override { return ModuleType::Matrix; }
     uint8_t getPin() const override { return VIRTUAL_PIN_BASE; } // Base pin identifier
 

@@ -379,6 +379,24 @@ void test_channel_reset_sends_next_sample_at_once()
     TEST_ASSERT_EQUAL_UINT16(1001, f.last_value);
 }
 
+// resend repeats the last value once, and does nothing before the first value
+void test_channel_resend_repeats_last_value()
+{
+    AnalogChannel ch(3, 5, true, false);
+    uint16_t v;
+    ch.resend();
+    TEST_ASSERT_FALSE(ch.takeValue(v));
+
+    unsigned long now = 1000;
+    Feed f = feed(ch, now, 700, 10);
+    TEST_ASSERT_EQUAL_UINT16(1, f.values);
+
+    ch.resend();
+    TEST_ASSERT_TRUE(ch.takeValue(v));
+    TEST_ASSERT_EQUAL_UINT16(700, v);
+    TEST_ASSERT_FALSE(ch.takeValue(v));
+}
+
 int main(int argc, char** argv)
 {
     UNITY_BEGIN();
@@ -402,5 +420,6 @@ int main(int argc, char** argv)
     RUN_TEST(test_channel_raw_stream_disable);
     RUN_TEST(test_channel_raw_stream_does_not_change_values);
     RUN_TEST(test_channel_reset_sends_next_sample_at_once);
+    RUN_TEST(test_channel_resend_repeats_last_value);
     return UNITY_END();
 }

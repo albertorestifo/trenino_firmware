@@ -59,10 +59,12 @@ void eeprom_get(int address, T& value)
 #endif
 }
 
-void eeprom_commit()
+bool eeprom_commit()
 {
 #ifdef EEPROM_NEEDS_COMMIT
-    EEPROM.commit();
+    return EEPROM.commit();
+#else
+    return true;
 #endif
 }
 
@@ -403,6 +405,80 @@ const ModuleConfig* getCurrentConfig(uint8_t& num_modules)
 {
     num_modules = g_staging_dirty ? 0 : g_current_num_modules;
     return currentModules();
+}
+
+// The largest stored configuration: header + MAX_MODULES records of a type
+// byte plus the longest payload (a full matrix; a gauge is 14 bytes).
+static_assert(EEPROM_INPUTS_ADDR + MAX_MODULES * (1 + 2 + MAX_MATRIX_PINS) <= EEPROM_SERIAL_ADDR,
+    "configuration would overlap the device serial");
+
+static_assert(EEPROM_SERIAL_CHECK_ADDR < 500, "device serial must stay below the reserved bytes 500..504");
+#ifdef EEPROM_SIZE
+static_assert(EEPROM_SERIAL_CHECK_ADDR < EEPROM_SIZE, "device serial must fit the emulated EEPROM");
+#endif
+
+// CRC-8 (poly 0x07) seeded so that bytes left by an earlier sketch, all 0x00
+// or all 0xFF, never pass.
+static uint8_t serialCheck(uint32_t serial)
+{
+    uint8_t crc = EEPROM_SERIAL_CHECK_SEED;
+    for (uint8_t i = 0; i < 4; i++) {
+        crc ^= (uint8_t)(serial >> (8 * i));
+        for (uint8_t b = 0; b < 8; b++) {
+            crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x07) : (uint8_t)(crc << 1);
+        }
+    }
+    return crc;
+}
+
+// A serial whose EEPROM write did not stick (worn cell, ESP32 commit
+// failure) stays the same until reboot instead of changing, and being
+// written again, on every request.
+static uint32_t g_unstored_serial = 0;
+
+uint32_t makeSerial(uint32_t seed, uint32_t now_us)
+{
+    // murmur3 finalizer over both inputs: every input bit moves every output bit.
+    uint32_t h = seed ^ (now_us * 0x9E3779B1u);
+    h ^= h >> 16;
+    h *= 0x85EBCA6Bu;
+    h ^= h >> 13;
+    h *= 0xC2B2AE35u;
+    h ^= h >> 16;
+    if (h == 0 || h == 0xFFFFFFFFu) h = 0x00C0FFEEu ^ seed;
+    if (h == 0 || h == 0xFFFFFFFFu) h = 1;
+    return h;
+}
+
+uint32_t getDeviceSerial(uint32_t seed)
+{
+    uint32_t serial = 0;
+    uint8_t check = 0;
+    eeprom_get(EEPROM_SERIAL_ADDR, serial);
+    eeprom_get(EEPROM_SERIAL_CHECK_ADDR, check);
+    if (serial != 0 && serial != 0xFFFFFFFFu && check == serialCheck(serial)) {
+        return serial;
+    }
+    if (g_unstored_serial != 0) return g_unstored_serial;
+
+    serial = makeSerial(seed, micros());
+#if defined(EEPROM_NEEDS_COMMIT) || defined(EEPROM_USE_DUE_FLASH)
+    GaugeScheduler::suspend();
+#endif
+    // Check byte last: a write cut short reads as "no serial" and is made again.
+    eeprom_put(EEPROM_SERIAL_ADDR, serial);
+    eeprom_put(EEPROM_SERIAL_CHECK_ADDR, serialCheck(serial));
+    // On ESP32 the read-back below sees the RAM cache, so only the commit's
+    // result tells whether the flash write worked.
+    bool committed = eeprom_commit();
+#if defined(EEPROM_NEEDS_COMMIT) || defined(EEPROM_USE_DUE_FLASH)
+    GaugeScheduler::resume();
+#endif
+    uint32_t stored = 0;
+    eeprom_get(EEPROM_SERIAL_ADDR, stored);
+    eeprom_get(EEPROM_SERIAL_CHECK_ADDR, check);
+    if (!committed || stored != serial || check != serialCheck(serial)) g_unstored_serial = serial;
+    return serial;
 }
 
 } // namespace ConfigManager

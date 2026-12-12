@@ -362,6 +362,86 @@ void test_matrix_sensor_event_queue_overflow()
 void setUp(void) { resetMockState(); }
 void tearDown(void) {}
 
+// resendState reports every held button after queued events, however many
+void test_matrix_sensor_resend_state()
+{
+    resetMockState();
+    uint8_t rows[] = {2, 3, 4};
+    uint8_t cols[] = {5, 6, 7, 8};
+    MatrixSensor sensor(3, 4, rows, cols);
+    sensor.begin();
+
+    // Ten held buttons: more than the event queue holds.
+    for (uint8_t r = 0; r < 3; r++)
+        for (uint8_t c = 0; c < 4; c++)
+            if (r * 4 + c < 10) pressButton(r, c);
+    sensor.scan();
+    sensor.scan();
+    sensor.scan();
+    while (sensor.getReading().has_value) { }
+    TEST_ASSERT_FALSE(sensor.getReading().has_value);
+
+    // A real event queued before the resend comes out first. Button 9 was
+    // reported (the queue dropped the oldest presses, so 0 never was).
+    releaseButton(2, 1);
+    sensor.scan();
+    sensor.scan();
+    sensor.scan();
+    sensor.resendState();
+
+    Reading first = sensor.getReading();
+    TEST_ASSERT_TRUE(first.has_value);
+    TEST_ASSERT_EQUAL(0, first.value);
+    TEST_ASSERT_EQUAL(137, first.pin);
+
+    // One resent press per scan.
+    uint8_t count = 0;
+    Reading r;
+    for (uint8_t pass = 0; pass < 20; pass++) {
+        sensor.scan();
+        uint8_t in_pass = 0;
+        while ((r = sensor.getReading()).has_value) {
+            TEST_ASSERT_EQUAL(1, r.value);
+            TEST_ASSERT_NOT_EQUAL(137, r.pin);
+            in_pass++;
+        }
+        TEST_ASSERT_LESS_OR_EQUAL(1, in_pass);
+        count += in_pass;
+    }
+    TEST_ASSERT_EQUAL(9, count);
+    resetMockState();
+}
+
+// A button pressed during a resend is reported once, by its own edge
+void test_matrix_sensor_press_during_resend_is_not_doubled()
+{
+    resetMockState();
+    uint8_t rows[] = {2, 3};
+    uint8_t cols[] = {5, 6, 7, 8};
+    MatrixSensor sensor(2, 4, rows, cols);
+    sensor.begin();
+
+    // Six held buttons keep the cursor walking for six passes.
+    for (uint8_t i = 0; i < 6; i++) pressButton(i / 4, i % 4);
+    for (int i = 0; i < 3; i++) sensor.scan();
+    while (sensor.getReading().has_value) { }
+
+    sensor.resendState();
+    pressButton(1, 3); // index 7, after the cursor
+    uint8_t seven = 0, zero = 0;
+    for (int pass = 0; pass < 10; pass++) {
+        sensor.scan();
+        Reading r;
+        while ((r = sensor.getReading()).has_value) {
+            if (r.pin == 128 + 7) seven++;
+            if (r.pin == 128) zero++;
+        }
+    }
+    TEST_ASSERT_EQUAL(1, seven);
+    TEST_ASSERT_EQUAL(1, zero);
+    resetMockState();
+}
+
 int main(int argc, char** argv)
 {
     UNITY_BEGIN();
@@ -378,5 +458,7 @@ int main(int argc, char** argv)
     RUN_TEST(test_matrix_sensor_2x2);
     RUN_TEST(test_matrix_sensor_event_queue_overflow);
 
+    RUN_TEST(test_matrix_sensor_resend_state);
+    RUN_TEST(test_matrix_sensor_press_during_resend_is_not_doubled);
     return UNITY_END();
 }

@@ -26,6 +26,7 @@ public:
     bool begin() override;
     void scan() override;
     Reading getReading() override;
+    void resendState() override { if (current_state) has_pending_event = true; }
     ModuleType getType() const override { return ModuleType::Button; }
     uint8_t getPin() const override { return pin; }
 };

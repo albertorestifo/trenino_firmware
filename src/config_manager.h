@@ -38,6 +38,13 @@ constexpr int EEPROM_INPUTS_ADDR = 10; // Start of input configurations
 // Magic number to validate EEPROM data
 constexpr uint32_t EEPROM_MAGIC = 0xC0FF1234;
 
+// Device serial (3.7.0): 4 bytes LE + 1 check byte, outside the configuration
+// so storing or invalidating a configuration never touches it. The largest
+// configuration ends well before (see static_assert in config_manager.cpp).
+constexpr int EEPROM_SERIAL_ADDR = 490;
+constexpr int EEPROM_SERIAL_CHECK_ADDR = EEPROM_SERIAL_ADDR + 4;
+constexpr uint8_t EEPROM_SERIAL_CHECK_SEED = 0x5A;
+
 // Maximum matrix pins (row + col pins)
 constexpr uint8_t MAX_MATRIX_PINS = Protocol::MAX_MATRIX_PINS;
 
@@ -344,6 +351,15 @@ bool loadFromEEPROM();
 
 // Get current configuration ID
 uint32_t getCurrentConfigId();
+
+// This device's serial: a random 32-bit id made once, the first time a host
+// asks for it, and kept in EEPROM for good (reconfiguring and firmware updates
+// keep it). `seed` should be random host input (the request id); it is mixed
+// with the time since boot. Never 0 or 0xFFFFFFFF.
+uint32_t getDeviceSerial(uint32_t seed);
+
+// Mixes seed into a serial candidate; exposed for tests.
+uint32_t makeSerial(uint32_t seed, uint32_t now_us);
 
 // Get current configuration. It shares storage with the Configure staging
 // area, so once a multi-part Configure starts it reports no modules until one

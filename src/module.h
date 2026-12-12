@@ -85,6 +85,11 @@ public:
         return false;
     }
 
+    // Report the current state again on the next getReading() calls, for a
+    // host that just connected: inputs otherwise report only on change.
+    // Buttons report only when pressed (a host assumes released until told).
+    virtual void resendState() { }
+
     // Get the module type
     virtual ModuleType getType() const = 0;
 

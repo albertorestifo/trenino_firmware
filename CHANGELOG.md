@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Resend input state on connect.** A host that sets bit 1 of the
+  `IdentityRequest` flags gets every input's current state right after the
+  response: analog values, every pressed button and matrix button, and
+  active faults. Before, a switch that was already on when the app connected stayed
+  unknown until it was moved.
+- **Device serial.** A host that sets bit 2 gets a 17-byte `IdentityResponse`
+  ending in a random 32-bit serial the device makes once and keeps in EEPROM,
+  so the app can tell apart two boards that share a configuration. See
+  [PROTOCOL.md](docs/PROTOCOL.md#identityrequest-0).
+
 ### Changed
 - **About 1.4 KB more free flash on 32U4 boards** (Pro Micro, Leonardo, Micro;
   similar on the Uno, Nano and Mega), with no change to the protocol or to what

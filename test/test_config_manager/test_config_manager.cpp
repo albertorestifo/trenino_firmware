@@ -27,6 +27,12 @@ int analogRead(uint8_t pin)
     return 0;
 }
 
+static unsigned long mock_micros_value = 0;
+unsigned long micros()
+{
+    return mock_micros_value;
+}
+
 // Include config_manager implementation after mocks are defined
 #include "../../src/config_manager.cpp"
 #include <unity.h>
@@ -741,6 +747,93 @@ void test_shield_registration_bytes_are_left_alone()
     TEST_ASSERT_EQUAL_UINT8_ARRAY(old_record, &mock_eeprom_storage[500], 5);
 }
 
+// A fresh device makes its serial once and keeps it
+void test_device_serial_is_made_once_and_kept()
+{
+    mock_micros_value = 123456;
+    uint32_t serial = ConfigManager::getDeviceSerial(0xDEADBEEF);
+    TEST_ASSERT_NOT_EQUAL(0, serial);
+    TEST_ASSERT_NOT_EQUAL(0xFFFFFFFFu, serial);
+
+    mock_micros_value = 999;
+    TEST_ASSERT_EQUAL_UINT32(serial, ConfigManager::getDeviceSerial(42));
+
+    uint32_t stored;
+    EEPROM.get(ConfigManager::EEPROM_SERIAL_ADDR, stored);
+    TEST_ASSERT_EQUAL_UINT32(serial, stored);
+}
+
+// Storing and invalidating configurations never touches the serial
+void test_device_serial_survives_configuration_changes()
+{
+    uint32_t serial = ConfigManager::getDeviceSerial(7);
+
+    ConfigManager::ModuleConfig modules[ConfigManager::MAX_MODULES];
+    for (uint8_t i = 0; i < ConfigManager::MAX_MODULES; i++) {
+        modules[i].module_type = Protocol::MODULE_TYPE_MATRIX;
+        modules[i].matrix.num_row_pins = Protocol::MAX_MATRIX_PINS / 2;
+        modules[i].matrix.num_col_pins = Protocol::MAX_MATRIX_PINS / 2;
+        for (uint8_t p = 0; p < Protocol::MAX_MATRIX_PINS; p++) modules[i].matrix.pins[p] = p + 2;
+    }
+    ConfigManager::storeToEEPROM(99, modules, ConfigManager::MAX_MODULES);
+    ConfigManager::storeToEEPROM(100, nullptr, 0);
+
+    // A format mismatch invalidates the configuration only
+    EEPROM.put(ConfigManager::EEPROM_VERSION_ADDR, (uint8_t)1);
+    TEST_ASSERT_FALSE(ConfigManager::loadFromEEPROM());
+
+    TEST_ASSERT_EQUAL_UINT32(serial, ConfigManager::getDeviceSerial(8));
+}
+
+// A torn write (check byte wrong) makes a new serial
+void test_device_serial_with_bad_check_is_made_again()
+{
+    uint32_t first = ConfigManager::getDeviceSerial(1);
+    uint8_t check;
+    EEPROM.get(ConfigManager::EEPROM_SERIAL_CHECK_ADDR, check);
+    EEPROM.put(ConfigManager::EEPROM_SERIAL_CHECK_ADDR, (uint8_t)(check ^ 0x01));
+
+    mock_micros_value = 5555;
+    uint32_t second = ConfigManager::getDeviceSerial(2);
+    TEST_ASSERT_NOT_EQUAL(first, second);
+    TEST_ASSERT_EQUAL_UINT32(second, ConfigManager::getDeviceSerial(3));
+}
+
+// A stored serial is never written again
+void test_device_serial_is_not_rewritten()
+{
+    uint32_t serial = ConfigManager::getDeviceSerial(11);
+    mock_eeprom_write_budget() = 0; // any write would now be lost
+    mock_micros_value = 777;
+    TEST_ASSERT_EQUAL_UINT32(serial, ConfigManager::getDeviceSerial(12));
+    mock_eeprom_write_budget() = -1;
+}
+
+// If the serial can't be stored, the same one is kept for this power cycle.
+// Run last: the RAM fallback stays set for the rest of the process.
+void test_unstorable_serial_is_kept_in_ram()
+{
+    mock_eeprom_write_budget() = 0;
+    mock_micros_value = 31337;
+    uint32_t serial = ConfigManager::getDeviceSerial(5);
+    TEST_ASSERT_NOT_EQUAL(0, serial);
+    mock_micros_value = 4242;
+    TEST_ASSERT_EQUAL_UINT32(serial, ConfigManager::getDeviceSerial(6));
+    mock_eeprom_write_budget() = -1;
+}
+
+// Different seeds or times give different serials; never 0 or all ones
+void test_make_serial_mixes_inputs()
+{
+    TEST_ASSERT_NOT_EQUAL(ConfigManager::makeSerial(1, 0), ConfigManager::makeSerial(2, 0));
+    TEST_ASSERT_NOT_EQUAL(ConfigManager::makeSerial(1, 0), ConfigManager::makeSerial(1, 4));
+    for (uint32_t i = 0; i < 2000; i++) {
+        uint32_t s = ConfigManager::makeSerial(i * 2654435761u, i);
+        TEST_ASSERT_NOT_EQUAL(0, s);
+        TEST_ASSERT_NOT_EQUAL(0xFFFFFFFFu, s);
+    }
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -772,5 +865,11 @@ int main()
     RUN_TEST(test_every_module_type_stores_exact_layout_and_loads_back);
     RUN_TEST(test_rejected_configure_keeps_stored_configuration);
 
+    RUN_TEST(test_device_serial_is_made_once_and_kept);
+    RUN_TEST(test_device_serial_survives_configuration_changes);
+    RUN_TEST(test_device_serial_with_bad_check_is_made_again);
+    RUN_TEST(test_make_serial_mixes_inputs);
+    RUN_TEST(test_device_serial_is_not_rewritten);
+    RUN_TEST(test_unstorable_serial_is_kept_in_ram);
     return UNITY_END();
 }

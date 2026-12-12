@@ -98,6 +98,12 @@ public:
     // Filtered value to send as InputValue, once.
     bool takeValue(uint16_t& value);
 
+    // Send the current value again (if there is one yet) on the next takeValue.
+    void resend()
+    {
+        if (core_.primed()) flags_ |= VALUE_PENDING;
+    }
+
     // Tick value to send as RawSample, once.
     bool takeRawSample(uint16_t& value);
 

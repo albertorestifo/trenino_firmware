@@ -22,9 +22,9 @@ constexpr size_t RX_BUFFER_SIZE = 64;
 using PacketSerialT = PacketSerial_<COBS, 0, RX_BUFFER_SIZE>;
 
 // Encode buffer for one outgoing message. The largest is IdentityResponse
-// (12 bytes); every encoder returns 0 rather than overrun, so a message that
-// outgrows this is dropped, never truncated.
-constexpr size_t TX_BUFFER_SIZE = 16;
+// with board and serial (17 bytes); every encoder returns 0 rather than
+// overrun, so a message that outgrows this is dropped, never truncated.
+constexpr size_t TX_BUFFER_SIZE = 20;
 
 // Initialize message handler
 void init(PacketSerialT* serial);
@@ -51,7 +51,7 @@ template <typename T>
 void sendMessage(const T& message);
 
 // Message senders
-void sendIdentityResponse(uint32_t request_id, uint32_t config_id, bool with_board = false);
+void sendIdentityResponse(uint32_t request_id, uint32_t config_id, uint8_t flags = 0);
 void sendConfigurationStored(uint32_t config_id);
 void sendConfigurationError(uint32_t config_id);
 void sendInputValue(const Modules::Reading& reading);

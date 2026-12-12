@@ -10,6 +10,9 @@ MatrixSensor::MatrixSensor(uint8_t rows, uint8_t cols,
     , queue_head(0)
     , queue_tail(0)
     , debounce_threshold(DEFAULT_DEBOUNCE)
+    , resend_idx(MAX_BUTTONS)
+    , resent_this_scan(false)
+    , resend_pending()
 {
     // Copy pin arrays
     for (uint8_t i = 0; i < num_rows; i++) {
@@ -49,6 +52,8 @@ bool MatrixSensor::begin()
 
 void MatrixSensor::scan()
 {
+    resent_this_scan = false;
+
     // Scan each row
     for (uint8_t row = 0; row < num_rows; row++) {
         // Activate current row (drive LOW)
@@ -86,12 +91,22 @@ void MatrixSensor::scanButton(uint8_t row, uint8_t col, bool raw_pressed)
             current_state[idx] = raw_pressed;
             debounce_count[idx] = 0;
 
+            setResendPending(idx, false);
+
             // Check if this is a new edge event
             if (current_state[idx] != last_reported[idx]) {
                 enqueueEvent(idx, current_state[idx]);
             }
         }
     }
+}
+
+void MatrixSensor::resendState()
+{
+    for (uint8_t idx = 0; idx < num_rows * num_cols; idx++) {
+        setResendPending(idx, current_state[idx]);
+    }
+    resend_idx = 0;
 }
 
 void MatrixSensor::enqueueEvent(uint8_t button_index, bool pressed)
@@ -101,7 +116,14 @@ void MatrixSensor::enqueueEvent(uint8_t button_index, bool pressed)
 
     // Check if queue is full
     if (next_tail == queue_head) {
-        // Queue full, drop oldest event
+        // Queue full, drop oldest event. A dropped press of a still held
+        // button goes back to the resend, if one is walking, so it isn't lost.
+        // (Older limit: a dropped release, or a press with no resend walking, is.)
+        uint8_t dropped = event_queue[queue_head].button_index;
+        if (event_queue[queue_head].pressed && current_state[dropped] && resend_idx < MAX_BUTTONS) {
+            setResendPending(dropped, true);
+            if (dropped < resend_idx) resend_idx = dropped;
+        }
         queue_head = (queue_head + 1) % EVENT_QUEUE_SIZE;
     }
 
@@ -114,6 +136,17 @@ void MatrixSensor::enqueueEvent(uint8_t button_index, bool pressed)
 Reading MatrixSensor::getReading()
 {
     if (isQueueEmpty()) {
+        // Then the presses resendState() asked for, one per call, once
+        // every queued event is out (a press lost to a full queue too).
+        while (!resent_this_scan && resend_idx < num_rows * num_cols) {
+            uint8_t idx = resend_idx++;
+            if (resendPending(idx)) {
+                setResendPending(idx, false);
+                last_reported[idx] = true;
+                resent_this_scan = true;
+                return Reading(1, ModuleType::Matrix, virtualPin(idx));
+            }
+        }
         return Reading(); // No events to report
     }
 
