@@ -15,21 +15,23 @@ static PacketSerialT* g_packet_serial = nullptr;
 // HEARTBEAT_INTERVAL_MS of silence, so any message counts as one.
 static unsigned long g_last_sent_ms = 0;
 
+// Frames and sends one encoded message and restarts the heartbeat interval.
+// Not inlined: every sendMessage instantiation shares this one copy.
+static __attribute__((noinline)) void sendEncoded(const uint8_t* buffer, size_t size)
+{
+    if (!g_packet_serial || size == 0) {
+        return;
+    }
+    g_packet_serial->send(buffer, size);
+    g_last_sent_ms = millis();
+}
+
 // Sends any protocol message and restarts the heartbeat interval
 template <typename T>
 void sendMessage(const T& message)
 {
-    if (!g_packet_serial) {
-        return;
-    }
-
     uint8_t buffer[TX_BUFFER_SIZE];
-    size_t encoded_size = message.encode(buffer, sizeof(buffer));
-
-    if (encoded_size > 0) {
-        g_packet_serial->send(buffer, encoded_size);
-        g_last_sent_ms = millis();
-    }
+    sendEncoded(buffer, message.encode(buffer, sizeof(buffer)));
 }
 
 void init(PacketSerialT* serial)
@@ -38,35 +40,52 @@ void init(PacketSerialT* serial)
     g_last_sent_ms = millis();
 }
 
+// Decodes into a local of the message's own type, so a decoder is a
+// recognised message. Routing on the type byte first, instead of decoding into
+// Protocol::Message, links only the decoders of the messages the host sends:
+// any other type (including the device's own messages echoed back, and the
+// BLDC messages kept for older hosts) is ignored, as before.
+template <typename T, typename Handler>
+static void decodeAndHandle(const uint8_t* buffer, size_t size, Handler handler)
+{
+    T msg;
+    if (msg.decode(buffer, size)) handler(msg);
+}
+
 void onPacketReceived(const uint8_t* buffer, size_t size)
 {
-    // Decode the protocol message
-    Protocol::Message msg;
-    if (!msg.decode(buffer, size)) {
-        // Invalid message, ignore
-        return;
-    }
+    if (size < 1) return;
 
-    // Handle different message types
-    if (msg.isIdentityRequest()) {
-        handleIdentityRequest(msg.identity_request.request_id, msg.identity_request.flags);
-    } else if (msg.isConfigure()) {
-        handleConfigure(msg.configure);
-    } else if (msg.isSetOutput()) {
-        handleSetOutput(msg.set_output);
-    } else if (msg.isWriteSegments()) {
-        handleWriteSegments(msg.write_segments);
-    } else if (msg.isSetModuleBrightness()) {
-        handleSetModuleBrightness(msg.set_module_brightness);
-    } else if (msg.isSetGaugePosition()) {
-        handleSetGaugePosition(msg.set_gauge_position);
-    } else if (msg.isZeroGauge()) {
-        handleZeroGauge(msg.zero_gauge);
-    } else if (msg.isSetRawStream()) {
-        handleSetRawStream(msg.set_raw_stream);
+    switch (buffer[0]) {
+    case Protocol::MESSAGE_TYPE_IDENTITY_REQUEST:
+        decodeAndHandle<Protocol::IdentityRequest>(buffer, size, [](const Protocol::IdentityRequest& m) {
+            handleIdentityRequest(m.request_id, m.flags);
+        });
+        break;
+    case Protocol::MESSAGE_TYPE_CONFIGURE:
+        decodeAndHandle<Protocol::Configure>(buffer, size, handleConfigure);
+        break;
+    case Protocol::MESSAGE_TYPE_SET_OUTPUT:
+        decodeAndHandle<Protocol::SetOutput>(buffer, size, handleSetOutput);
+        break;
+    case Protocol::MESSAGE_TYPE_WRITE_SEGMENTS:
+        decodeAndHandle<Protocol::WriteSegments>(buffer, size, handleWriteSegments);
+        break;
+    case Protocol::MESSAGE_TYPE_SET_MODULE_BRIGHTNESS:
+        decodeAndHandle<Protocol::SetModuleBrightness>(buffer, size, handleSetModuleBrightness);
+        break;
+    case Protocol::MESSAGE_TYPE_SET_GAUGE_POSITION:
+        decodeAndHandle<Protocol::SetGaugePosition>(buffer, size, handleSetGaugePosition);
+        break;
+    case Protocol::MESSAGE_TYPE_ZERO_GAUGE:
+        decodeAndHandle<Protocol::ZeroGauge>(buffer, size, handleZeroGauge);
+        break;
+    case Protocol::MESSAGE_TYPE_SET_RAW_STREAM:
+        decodeAndHandle<Protocol::SetRawStream>(buffer, size, handleSetRawStream);
+        break;
+    default:
+        break;
     }
-    // isLoadBLDCProfile() and isDeactivateBLDCProfile() are silently ignored
-    // (wire-level messages kept for backwards compatibility with older hosts)
 }
 
 void update()

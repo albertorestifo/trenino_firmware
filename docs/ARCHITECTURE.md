@@ -55,7 +55,7 @@ loop() {
 ### Message Handling
 
 ```
-Packet received → Decode → Route to handler → Send response
+Packet received → Route on the type byte → Decode that type → Handler → Send response
 ```
 
 PacketSerial keeps one received frame in a 64-byte buffer (`RX_BUFFER_SIZE`;
