@@ -64,10 +64,13 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --force --tags origin
-          previous=$(git tag --list 'v*' --sort=-v:refname | grep -vxF "$GITHUB_REF_NAME" | head -n1 || true)
+          # The tag sorted just before this one (a hotfix of an older line
+          # compares against its own predecessor, not the newest release).
+          previous=$(git tag --list 'v*' --sort=v:refname | grep -B1 -xF "$GITHUB_REF_NAME" | grep -vxF "$GITHUB_REF_NAME" | head -n1 || true)
           args=(-f tag_name="$GITHUB_REF_NAME")
           if [ -n "$previous" ]; then args+=(-f previous_tag_name="$previous"); fi
-          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" "${args[@]}" --jq .body > release-notes.md
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" "${args[@]}" --jq .body > release-notes.md ||
+            echo "Notes could not be generated; see the commits since $previous." > release-notes.md
           cat release-notes.md
 
       - name: Create release

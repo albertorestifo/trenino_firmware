@@ -17,7 +17,7 @@ on:
 # never cancelled: cancelling mid-publish would leave the release half
 # replaced until master builds again.
 concurrency:
-  group: nightly
+  group: nightly-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -93,7 +93,11 @@ jobs:
       - name: Move the nightly tag to this commit
         run: |
           git tag -f nightly "$GITHUB_SHA"
-          git push -f origin refs/tags/nightly
+          # GitHub can refuse a push from the Actions token that moves a ref
+          # across commits changing workflow files; the refs API is the
+          # fallback for an existing tag.
+          git push -f origin refs/tags/nightly ||
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true
 
       # Assets are replaced in place (no new release each time, which would
       # notify watchers on every push). The manifest goes last.
