@@ -118,9 +118,11 @@ void MatrixSensor::enqueueEvent(uint8_t button_index, bool pressed)
     if (next_tail == queue_head) {
         // Queue full, drop oldest event. A dropped press of a still held
         // button goes back to the resend, if one is walking, so it isn't lost.
+        // (Older limit: a dropped release, or a press with no resend walking, is.)
         uint8_t dropped = event_queue[queue_head].button_index;
-        if (event_queue[queue_head].pressed && current_state[dropped] && resend_idx <= dropped) {
+        if (event_queue[queue_head].pressed && current_state[dropped] && resend_idx < MAX_BUTTONS) {
             setResendPending(dropped, true);
+            if (dropped < resend_idx) resend_idx = dropped;
         }
         queue_head = (queue_head + 1) % EVENT_QUEUE_SIZE;
     }
