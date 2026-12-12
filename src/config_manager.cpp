@@ -10,6 +10,25 @@ DueFlashStorage dueFlashStorage;
 // Platform-agnostic EEPROM access helpers
 namespace {
 
+#if !defined(EEPROM_USE_DUE_FLASH) && !defined(EEPROM_NEEDS_COMMIT)
+// AVR: byte loops shared by every eeprom_put/eeprom_get instantiation, instead
+// of EEPROM.put/get inlined at each call site. Same per-byte update (a byte is
+// written only when it differs) and read as EEPROM.put/get.
+__attribute__((noinline)) void eeprom_update_bytes(int address, const uint8_t* src, uint8_t n)
+{
+    for (; n > 0; n--) {
+        EEPROM.update(address++, *src++);
+    }
+}
+
+__attribute__((noinline)) void eeprom_read_bytes(int address, uint8_t* dst, uint8_t n)
+{
+    for (; n > 0; n--) {
+        *dst++ = EEPROM.read(address++);
+    }
+}
+#endif
+
 template <typename T>
 void eeprom_put(int address, const T& value)
 {
@@ -18,8 +37,10 @@ void eeprom_put(int address, const T& value)
     for (size_t i = 0; i < sizeof(T); i++) {
         dueFlashStorage.write(address + i, ptr[i]);
     }
-#else
+#elif defined(EEPROM_NEEDS_COMMIT)
     EEPROM.put(address, value);
+#else
+    eeprom_update_bytes(address, reinterpret_cast<const uint8_t*>(&value), sizeof(T));
 #endif
 }
 
@@ -31,8 +52,10 @@ void eeprom_get(int address, T& value)
     for (size_t i = 0; i < sizeof(T); i++) {
         ptr[i] = dueFlashStorage.read(address + i);
     }
-#else
+#elif defined(EEPROM_NEEDS_COMMIT)
     EEPROM.get(address, value);
+#else
+    eeprom_read_bytes(address, reinterpret_cast<uint8_t*>(&value), sizeof(T));
 #endif
 }
 

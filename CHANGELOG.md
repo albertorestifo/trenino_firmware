@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **About 1.4 KB more free flash on 32U4 boards** (Pro Micro, Leonardo, Micro;
+  similar on the Uno, Nano and Mega), with no change to the protocol or to what
+  the device does. AVR builds use `-mcall-prologues` and linker relaxation,
+  incoming messages are decoded only for the types the device handles, all
+  outgoing messages share one send path, and EEPROM access shares one byte loop.
+
 ## [3.6.0] - 2026-12-04
 
 ### Added
