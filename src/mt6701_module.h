@@ -36,7 +36,7 @@ public:
     bool begin() override;
     void scan() override;
     Reading getReading() override;
-    void resendState() override { channel_.resend(); }
+    void resendState() override { if (!lost_) channel_.resend(); }
     bool getRawSample(Reading& sample) override;
     bool setRawStream(bool enable) override;
     bool takeFault(uint8_t& code, bool repeat) override { return fault_.take(code, repeat); }

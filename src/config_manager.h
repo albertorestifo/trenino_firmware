@@ -42,7 +42,7 @@ constexpr uint32_t EEPROM_MAGIC = 0xC0FF1234;
 // so storing or invalidating a configuration never touches it. The largest
 // configuration ends well before (see static_assert in config_manager.cpp).
 constexpr int EEPROM_SERIAL_ADDR = 490;
-constexpr int EEPROM_SERIAL_CHECK_ADDR = 494;
+constexpr int EEPROM_SERIAL_CHECK_ADDR = EEPROM_SERIAL_ADDR + 4;
 constexpr uint8_t EEPROM_SERIAL_CHECK_SEED = 0x5A;
 
 // Maximum matrix pins (row + col pins)

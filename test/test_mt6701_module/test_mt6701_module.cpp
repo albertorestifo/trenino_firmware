@@ -267,6 +267,37 @@ void test_lost_sensor_retries_slowly_and_resends_at_once()
     TEST_ASSERT_EQUAL_INT16(3001, r.value);
 }
 
+// A lost sensor has no fresh angle, so a resend request sends nothing
+void test_lost_sensor_does_not_resend_stale_angle()
+{
+    MT6701Module mod(0x06, 240, 3, 5);
+    queueAngle(2000);
+    mod.begin();
+    TEST_ASSERT_TRUE(mod.getReading().has_value);
+
+    MockWire::scheduleNacks(0x06, MT6701Module::LOST_AFTER);
+    for (uint8_t i = 0; i < MT6701Module::LOST_AFTER; i++) mod.scan();
+    TEST_ASSERT_TRUE(mod.isLost());
+
+    mod.resendState();
+    TEST_ASSERT_FALSE(mod.getReading().has_value);
+}
+
+// Resend repeats the last value of a working sensor
+void test_resend_repeats_last_value()
+{
+    MT6701Module mod(0x06, 240, 3, 5);
+    queueAngle(2000);
+    mod.begin();
+    TEST_ASSERT_TRUE(mod.getReading().has_value);
+    TEST_ASSERT_FALSE(mod.getReading().has_value);
+
+    mod.resendState();
+    Reading r = mod.getReading();
+    TEST_ASSERT_TRUE(r.has_value);
+    TEST_ASSERT_EQUAL_INT16(2000, r.value);
+}
+
 void test_raw_stream()
 {
     MT6701Module mod(0x06, 242, 3, 5);
@@ -328,6 +359,8 @@ int main(int argc, char** argv)
     RUN_TEST(test_lost_sensor_retries_slowly_and_resends_at_once);
     RUN_TEST(test_lost_and_back_are_reported_as_faults);
     RUN_TEST(test_missing_at_begin_is_a_fault);
+    RUN_TEST(test_lost_sensor_does_not_resend_stale_angle);
+    RUN_TEST(test_resend_repeats_last_value);
     RUN_TEST(test_raw_stream);
     return UNITY_END();
 }

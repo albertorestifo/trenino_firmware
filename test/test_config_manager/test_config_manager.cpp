@@ -799,6 +799,29 @@ void test_device_serial_with_bad_check_is_made_again()
     TEST_ASSERT_EQUAL_UINT32(second, ConfigManager::getDeviceSerial(3));
 }
 
+// A stored serial is never written again
+void test_device_serial_is_not_rewritten()
+{
+    uint32_t serial = ConfigManager::getDeviceSerial(11);
+    mock_eeprom_write_budget() = 0; // any write would now be lost
+    mock_micros_value = 777;
+    TEST_ASSERT_EQUAL_UINT32(serial, ConfigManager::getDeviceSerial(12));
+    mock_eeprom_write_budget() = -1;
+}
+
+// If the serial can't be stored, the same one is kept for this power cycle.
+// Run last: the RAM fallback stays set for the rest of the process.
+void test_unstorable_serial_is_kept_in_ram()
+{
+    mock_eeprom_write_budget() = 0;
+    mock_micros_value = 31337;
+    uint32_t serial = ConfigManager::getDeviceSerial(5);
+    TEST_ASSERT_NOT_EQUAL(0, serial);
+    mock_micros_value = 4242;
+    TEST_ASSERT_EQUAL_UINT32(serial, ConfigManager::getDeviceSerial(6));
+    mock_eeprom_write_budget() = -1;
+}
+
 // Different seeds or times give different serials; never 0 or all ones
 void test_make_serial_mixes_inputs()
 {
@@ -846,5 +869,7 @@ int main()
     RUN_TEST(test_device_serial_survives_configuration_changes);
     RUN_TEST(test_device_serial_with_bad_check_is_made_again);
     RUN_TEST(test_make_serial_mixes_inputs);
+    RUN_TEST(test_device_serial_is_not_rewritten);
+    RUN_TEST(test_unstorable_serial_is_kept_in_ram);
     return UNITY_END();
 }

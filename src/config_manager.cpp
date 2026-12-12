@@ -410,11 +410,29 @@ const ModuleConfig* getCurrentConfig(uint8_t& num_modules)
 static_assert(EEPROM_INPUTS_ADDR + MAX_MODULES * (1 + 2 + MAX_MATRIX_PINS) <= EEPROM_SERIAL_ADDR,
     "configuration would overlap the device serial");
 
+static_assert(EEPROM_SERIAL_CHECK_ADDR < 500, "device serial must stay below the reserved bytes 500..504");
+#ifdef EEPROM_SIZE
+static_assert(EEPROM_SERIAL_CHECK_ADDR < EEPROM_SIZE, "device serial must fit the emulated EEPROM");
+#endif
+
+// CRC-8 (poly 0x07) seeded so that bytes left by an earlier sketch, all 0x00
+// or all 0xFF, never pass.
 static uint8_t serialCheck(uint32_t serial)
 {
-    return EEPROM_SERIAL_CHECK_SEED ^ (uint8_t)serial ^ (uint8_t)(serial >> 8)
-        ^ (uint8_t)(serial >> 16) ^ (uint8_t)(serial >> 24);
+    uint8_t crc = EEPROM_SERIAL_CHECK_SEED;
+    for (uint8_t i = 0; i < 4; i++) {
+        crc ^= (uint8_t)(serial >> (8 * i));
+        for (uint8_t b = 0; b < 8; b++) {
+            crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x07) : (uint8_t)(crc << 1);
+        }
+    }
+    return crc;
 }
+
+// A serial whose EEPROM write did not stick (worn cell, ESP32 commit
+// failure) stays the same until reboot instead of changing, and being
+// written again, on every request.
+static uint32_t g_unstored_serial = 0;
 
 uint32_t makeSerial(uint32_t seed, uint32_t now_us)
 {
@@ -439,6 +457,7 @@ uint32_t getDeviceSerial(uint32_t seed)
     if (serial != 0 && serial != 0xFFFFFFFFu && check == serialCheck(serial)) {
         return serial;
     }
+    if (g_unstored_serial != 0) return g_unstored_serial;
 
     serial = makeSerial(seed, micros());
 #if defined(EEPROM_NEEDS_COMMIT) || defined(EEPROM_USE_DUE_FLASH)
@@ -451,6 +470,10 @@ uint32_t getDeviceSerial(uint32_t seed)
 #if defined(EEPROM_NEEDS_COMMIT) || defined(EEPROM_USE_DUE_FLASH)
     GaugeScheduler::resume();
 #endif
+    uint32_t stored = 0;
+    eeprom_get(EEPROM_SERIAL_ADDR, stored);
+    eeprom_get(EEPROM_SERIAL_CHECK_ADDR, check);
+    if (stored != serial || check != serialCheck(serial)) g_unstored_serial = serial;
     return serial;
 }
 

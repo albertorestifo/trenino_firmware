@@ -83,9 +83,9 @@ All messages start with a 1-byte message type.
 
 The firmware has always ignored bytes after `request_id`, and ignores flag bits it does not know, so a host can send `flags` to any firmware version. Firmware that knows bit 0 (3.6.0 and later) answers with the 13-byte IdentityResponse; older firmware answers with the 12-byte form. A host that sends 5 bytes always gets the 12-byte form.
 
-**Resend input state (bit 1).** Inputs report only when they change, so a host that connects to a running device (native-USB boards do not reset when the port opens) would not learn the state of a switch already on. With bit 1 set, right after the IdentityResponse the device sends an `InputValue` for every analog and MT6701 input that has a value, for every button and matrix button that is pressed (released ones are not sent: a host should assume released until told), and an `InputFault` for every faulty input. With more than 7 matrix buttons held at once, only the last 7 are resent.
+**Resend input state (bit 1).** Inputs report only when they change, so a host that connects to a running device (native-USB boards do not reset when the port opens) would not learn the state of a switch already on. With bit 1 set, right after the IdentityResponse the device sends an `InputValue` for every analog and MT6701 input that has a value, for every button and matrix button that is pressed (released ones are not sent: a host should assume released until told), and an `InputFault` for every faulty input. The faults come first, with the response; the values follow over the next main loop passes, after any input events already queued, one matrix button per read. A lost MT6701 sends nothing (it has no fresh angle). Every held matrix button is resent, however many.
 
-**Device serial (bit 2).** A random 32-bit id the device makes the first time a host asks for it, kept in EEPROM (bytes 490 to 494) and never changed by configuring or by firmware updates that keep EEPROM. It is mixed from the request id and the time since boot, so a host should send a random `request_id` with this bit. It is never 0 or `0xFFFFFFFF`. Two devices with the same configuration have different serials.
+**Device serial (bit 2).** A random 32-bit id the device makes the first time a host asks for it, kept in EEPROM (bytes 490 to 494) and never changed by configuring or by firmware updates that keep EEPROM. It is mixed from the request id and the time since boot, so a host should send a random `request_id` with this bit. It is never 0 or `0xFFFFFFFF`. A one-byte CRC after it catches a write cut short by power loss, in which case a new serial is made. If the EEPROM write fails, the device keeps the serial it made in RAM and reports it until it is reset. Two devices with the same configuration have different serials.
 
 ### IdentityResponse (1)
 
@@ -101,7 +101,7 @@ The firmware has always ignored bytes after `request_id`, and ignores flag bits 
 | board | Present when the request set flag bit 0 or bit 2. The board the running image was built for (table below). |
 | serial | Present (17 bytes in all) when the request set flag bit 2 and the firmware knows it (3.7.0). The device serial, little endian. |
 
-Hosts must accept 12 bytes (no board), 13 (board) and 17 or more (board and serial), ignoring any bytes after `serial` so the response can grow. A host that gets an id it does not know should treat the board as unknown rather than guess it from other hints such as the USB id.
+Hosts must accept 12 bytes (no board), 13 to 16 (board only) and 17 or more (board and serial), ignoring any bytes after `serial` so the response can grow. A host that gets an id it does not know should treat the board as unknown rather than guess it from other hints such as the USB id.
 
 | Board id | PlatformIO environment |
 |----------|------------------------|

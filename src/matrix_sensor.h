@@ -47,6 +47,10 @@ private:
     // Debounce threshold
     uint8_t debounce_threshold;
 
+    // Next button to check for resendState(); MAX_BUTTONS when idle. Resent
+    // presses come after queued events and never displace them.
+    uint8_t resend_idx;
+
 public:
     MatrixSensor(uint8_t rows, uint8_t cols,
                  const uint8_t* row_pin_array, const uint8_t* col_pin_array);

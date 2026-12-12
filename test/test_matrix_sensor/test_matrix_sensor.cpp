@@ -362,7 +362,7 @@ void test_matrix_sensor_event_queue_overflow()
 void setUp(void) { resetMockState(); }
 void tearDown(void) {}
 
-// resendState queues a press for every held button and nothing else
+// resendState reports every held button after queued events, however many
 void test_matrix_sensor_resend_state()
 {
     resetMockState();
@@ -371,23 +371,37 @@ void test_matrix_sensor_resend_state()
     MatrixSensor sensor(3, 4, rows, cols);
     sensor.begin();
 
-    pressButton(0, 1);
-    pressButton(2, 3);
+    // Ten held buttons: more than the event queue holds.
+    for (uint8_t r = 0; r < 3; r++)
+        for (uint8_t c = 0; c < 4; c++)
+            if (r * 4 + c < 10) pressButton(r, c);
     sensor.scan();
     sensor.scan();
     sensor.scan();
     while (sensor.getReading().has_value) { }
-
-    sensor.resendState();
-    Reading a = sensor.getReading();
-    Reading b = sensor.getReading();
-    TEST_ASSERT_TRUE(a.has_value);
-    TEST_ASSERT_TRUE(b.has_value);
-    TEST_ASSERT_EQUAL(1, a.value);
-    TEST_ASSERT_EQUAL(1, b.value);
-    TEST_ASSERT_EQUAL(128 + 1, a.pin);
-    TEST_ASSERT_EQUAL(128 + 2 * 4 + 3, b.pin);
     TEST_ASSERT_FALSE(sensor.getReading().has_value);
+
+    // A real event queued before the resend comes out first. Button 9 was
+    // reported (the queue dropped the oldest presses, so 0 never was).
+    releaseButton(2, 1);
+    sensor.scan();
+    sensor.scan();
+    sensor.scan();
+    sensor.resendState();
+
+    Reading first = sensor.getReading();
+    TEST_ASSERT_TRUE(first.has_value);
+    TEST_ASSERT_EQUAL(0, first.value);
+    TEST_ASSERT_EQUAL(137, first.pin);
+
+    uint8_t count = 0;
+    Reading r;
+    while ((r = sensor.getReading()).has_value) {
+        TEST_ASSERT_EQUAL(1, r.value);
+        TEST_ASSERT_NOT_EQUAL(137, r.pin);
+        count++;
+    }
+    TEST_ASSERT_EQUAL(9, count);
     resetMockState();
 }
 

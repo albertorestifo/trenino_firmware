@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Resend input state on connect.** A host that sets bit 1 of the
   `IdentityRequest` flags gets every input's current state right after the
-  response: analog values, pressed buttons and matrix buttons, and active
-  faults. Before, a switch that was already on when the app connected stayed
+  response: analog values, every pressed button and matrix button, and
+  active faults. Before, a switch that was already on when the app connected stayed
   unknown until it was moved.
 - **Device serial.** A host that sets bit 2 gets a 17-byte `IdentityResponse`
   ending in a random 32-bit serial the device makes once and keeps in EEPROM,
