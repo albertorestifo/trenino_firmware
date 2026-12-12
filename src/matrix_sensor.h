@@ -52,7 +52,13 @@ private:
     uint8_t resend_idx;
     // Buttons still to resend: the held ones when resendState() ran, minus
     // any whose new edge was queued since (that edge already says it).
-    uint64_t resend_pending;
+    uint8_t resend_pending[(MAX_BUTTONS + 7) / 8];
+    bool resendPending(uint8_t idx) const { return resend_pending[idx >> 3] & (1 << (idx & 7)); }
+    void setResendPending(uint8_t idx, bool on)
+    {
+        if (on) resend_pending[idx >> 3] |= (1 << (idx & 7));
+        else resend_pending[idx >> 3] &= ~(1 << (idx & 7));
+    }
     // At most one resent press per scan, so a large matrix doesn't send dozens
     // of frames in one loop pass and starve serial input on UART boards.
     bool resent_this_scan;
