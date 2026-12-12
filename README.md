@@ -34,7 +34,7 @@ Arduino firmware for Trenino - a configurable I/O device for train simulator coc
 
 ### From Release
 
-1. Download the `.hex` file for your board from the [Releases](../../releases) page
+1. Download the `.hex` file for your board from the [latest release](../../releases/latest) (not the `nightly` prerelease, which is untested firmware built from master)
 2. Flash using avrdude or your preferred tool:
    ```bash
    avrdude -p atmega32u4 -c avr109 -P /dev/ttyACM0 -U flash:w:trenino-sparkfun-pro-micro.hex:i
