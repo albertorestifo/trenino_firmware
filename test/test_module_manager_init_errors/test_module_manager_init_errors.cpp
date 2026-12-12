@@ -93,6 +93,7 @@ void MatrixSensor::scan() {}
 Reading MatrixSensor::getReading() { return Reading(); }
 void MatrixSensor::scanButton(uint8_t, uint8_t, bool) {}
 void MatrixSensor::enqueueEvent(uint8_t, bool) {}
+void MatrixSensor::resendState() {}
 
 // HT16K33Module stubs — applyConfiguration() calls `new HT16K33Module(...)` so we
 // need a definition, but no test here exercises the real I2C logic.

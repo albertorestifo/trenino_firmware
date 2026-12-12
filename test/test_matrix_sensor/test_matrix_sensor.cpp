@@ -362,6 +362,35 @@ void test_matrix_sensor_event_queue_overflow()
 void setUp(void) { resetMockState(); }
 void tearDown(void) {}
 
+// resendState queues a press for every held button and nothing else
+void test_matrix_sensor_resend_state()
+{
+    resetMockState();
+    uint8_t rows[] = {2, 3, 4};
+    uint8_t cols[] = {5, 6, 7, 8};
+    MatrixSensor sensor(3, 4, rows, cols);
+    sensor.begin();
+
+    pressButton(0, 1);
+    pressButton(2, 3);
+    sensor.scan();
+    sensor.scan();
+    sensor.scan();
+    while (sensor.getReading().has_value) { }
+
+    sensor.resendState();
+    Reading a = sensor.getReading();
+    Reading b = sensor.getReading();
+    TEST_ASSERT_TRUE(a.has_value);
+    TEST_ASSERT_TRUE(b.has_value);
+    TEST_ASSERT_EQUAL(1, a.value);
+    TEST_ASSERT_EQUAL(1, b.value);
+    TEST_ASSERT_EQUAL(128 + 1, a.pin);
+    TEST_ASSERT_EQUAL(128 + 2 * 4 + 3, b.pin);
+    TEST_ASSERT_FALSE(sensor.getReading().has_value);
+    resetMockState();
+}
+
 int main(int argc, char** argv)
 {
     UNITY_BEGIN();
@@ -378,5 +407,6 @@ int main(int argc, char** argv)
     RUN_TEST(test_matrix_sensor_2x2);
     RUN_TEST(test_matrix_sensor_event_queue_overflow);
 
+    RUN_TEST(test_matrix_sensor_resend_state);
     return UNITY_END();
 }

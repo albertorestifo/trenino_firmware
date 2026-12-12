@@ -158,6 +158,13 @@ bool getNextReading(Modules::Reading& reading)
     return false; // No readings available
 }
 
+void resendState()
+{
+    for (uint8_t i = 0; i < g_module_count; i++) {
+        if (g_modules[i] != nullptr) g_modules[i]->resendState();
+    }
+}
+
 bool getNextRawSample(Modules::Reading& sample)
 {
     // At most one per module per scan, so no round-robin is needed.

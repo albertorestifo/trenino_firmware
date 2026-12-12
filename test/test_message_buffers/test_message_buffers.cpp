@@ -23,6 +23,9 @@ void test_every_device_message_fits_the_tx_buffer()
     IdentityResponse with_board = IdentityResponse();
     with_board.has_board = true;
     TEST_ASSERT_EQUAL(13, encodedSize(with_board));
+    IdentityResponse with_serial = IdentityResponse();
+    with_serial.has_serial = true;
+    TEST_ASSERT_EQUAL(17, encodedSize(with_serial));
     TEST_ASSERT_TRUE(encodedSize(ConfigurationStored()) > 0);
     TEST_ASSERT_TRUE(encodedSize(ConfigurationError()) > 0);
     TEST_ASSERT_TRUE(encodedSize(InputValue()) > 0);

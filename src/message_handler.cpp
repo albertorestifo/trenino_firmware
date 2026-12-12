@@ -116,7 +116,14 @@ void sendInputFaults(bool repeat)
 void handleIdentityRequest(uint32_t request_id, uint8_t flags)
 {
     uint32_t config_id = ConfigManager::getCurrentConfigId();
-    sendIdentityResponse(request_id, config_id, (flags & Protocol::IDENTITY_FLAG_BOARD) != 0);
+    sendIdentityResponse(request_id, config_id, flags);
+
+    // The values follow the response, so a host that only starts listening
+    // for them once identified still gets them.
+    if (flags & Protocol::IDENTITY_FLAG_RESEND_STATE) {
+        ModuleManager::resendState();
+        sendInputFaults(true);
+    }
 
     // Drain any pending module-init errors and report them to the host.
     // This catches errors from the boot-time applyConfiguration() in setup()
@@ -208,7 +215,7 @@ void handleSetRawStream(const Protocol::SetRawStream& cmd)
     ModuleManager::setRawStream(cmd.pin, cmd.enable != 0);
 }
 
-void sendIdentityResponse(uint32_t request_id, uint32_t config_id, bool with_board)
+void sendIdentityResponse(uint32_t request_id, uint32_t config_id, uint8_t flags)
 {
     Protocol::IdentityResponse response;
     response.request_id = request_id;
@@ -216,8 +223,11 @@ void sendIdentityResponse(uint32_t request_id, uint32_t config_id, bool with_boa
     response.version_minor = DEVICE_VERSION_MINOR;
     response.version_patch = DEVICE_VERSION_PATCH;
     response.config_id = config_id;
-    response.has_board = with_board;
+    response.has_serial = (flags & Protocol::IDENTITY_FLAG_SERIAL) != 0;
+    response.has_board = response.has_serial || (flags & Protocol::IDENTITY_FLAG_BOARD) != 0;
     response.board = DEVICE_BOARD_ID;
+    // The host's request id is random: it seeds a serial made on first use.
+    response.serial = response.has_serial ? ConfigManager::getDeviceSerial(request_id) : 0;
 
     sendMessage(response);
 }

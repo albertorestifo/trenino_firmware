@@ -106,6 +106,7 @@ void test_identity_response_encode_with_board()
     response.version_patch = 0;
     response.config_id = 0x12345678;
     response.has_board = true;
+    response.has_serial = false;
     response.board = BOARD_NANO_ATMEGA328_NEW;
 
     uint8_t buffer[64];
@@ -119,6 +120,35 @@ void test_identity_response_encode_with_board()
     TEST_ASSERT_TRUE(decoded.has_board);
     TEST_ASSERT_EQUAL_UINT8(BOARD_NANO_ATMEGA328_NEW, decoded.board);
     TEST_ASSERT_EQUAL_UINT32(0x12345678, decoded.config_id);
+}
+
+// With has_serial the response is 17 bytes: board, then the serial (LE)
+void test_identity_response_encode_with_serial()
+{
+    IdentityResponse response = IdentityResponse();
+    response.request_id = 1;
+    response.config_id = 0x12345678;
+    response.has_board = false; // has_serial brings the board byte anyway
+    response.board = BOARD_SPARKFUN_PROMICRO16;
+    response.has_serial = true;
+    response.serial = 0xA1B2C3D4;
+
+    uint8_t buffer[64];
+    TEST_ASSERT_EQUAL(17, response.encode(buffer, sizeof(buffer)));
+    TEST_ASSERT_EQUAL_UINT8(BOARD_SPARKFUN_PROMICRO16, buffer[12]);
+    TEST_ASSERT_EQUAL_UINT8(0xD4, buffer[13]);
+    TEST_ASSERT_EQUAL_UINT8(0xA1, buffer[16]);
+    TEST_ASSERT_EQUAL(0, response.encode(buffer, 16));
+
+    IdentityResponse decoded;
+    TEST_ASSERT_TRUE(decoded.decode(buffer, 17));
+    TEST_ASSERT_TRUE(decoded.has_board);
+    TEST_ASSERT_TRUE(decoded.has_serial);
+    TEST_ASSERT_EQUAL_UINT32(0xA1B2C3D4, decoded.serial);
+    TEST_ASSERT_EQUAL_UINT8(BOARD_SPARKFUN_PROMICRO16, decoded.board);
+
+    TEST_ASSERT_TRUE(decoded.decode(buffer, 13));
+    TEST_ASSERT_FALSE(decoded.has_serial);
 }
 
 // A 12-byte response (firmware before 3.6.0) decodes without a board
@@ -142,6 +172,7 @@ void test_identity_response_encode()
     response.version_patch = 3;
     response.config_id = 0x12345678;
     response.has_board = false;
+    response.has_serial = false;
     response.board = BOARD_UNO;
 
     uint8_t buffer[64];
@@ -201,6 +232,7 @@ void test_identity_response_roundtrip()
     original.version_patch = 3;
     original.config_id = 0xCAFEBABE;
     original.has_board = false;
+    original.has_serial = false;
     original.board = BOARD_UNKNOWN;
 
     uint8_t buffer[64];
@@ -908,6 +940,7 @@ int main(int argc, char** argv)
     RUN_TEST(test_identity_request_encode_with_flags);
     RUN_TEST(test_identity_response_encode_with_board);
     RUN_TEST(test_identity_response_decode_without_board);
+    RUN_TEST(test_identity_response_encode_with_serial);
 
     // Configure tests (Analog)
     RUN_TEST(test_configure_encode);

@@ -117,6 +117,8 @@ constexpr uint8_t MAX_SEGMENT_BYTES = 16;
 // Identity Request message
 // Host flags in the optional sixth byte of IdentityRequest.
 constexpr uint8_t IDENTITY_FLAG_BOARD = 0x01; // reply with the board id byte
+constexpr uint8_t IDENTITY_FLAG_RESEND_STATE = 0x02; // send every input's current state after the reply
+constexpr uint8_t IDENTITY_FLAG_SERIAL = 0x04; // reply with the board id and the device serial
 
 // Board ids sent in IdentityResponse when the host sets IDENTITY_FLAG_BOARD.
 // One per PlatformIO environment; see docs/PROTOCOL.md. Never reuse a value.
@@ -150,6 +152,8 @@ struct IdentityResponse {
     uint32_t config_id;
     bool has_board; // append board (13 bytes) instead of the 12-byte form
     uint8_t board;
+    bool has_serial; // append serial after board (17 bytes); implies has_board
+    uint32_t serial;
 
     // Encode to buffer (returns number of bytes written, 0 on error)
     size_t encode(uint8_t* buffer, size_t buffer_size) const;

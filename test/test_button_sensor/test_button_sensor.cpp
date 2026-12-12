@@ -295,6 +295,31 @@ void test_button_sensor_reading_clears_event()
 void setUp(void) { g_mock_digital_value = HIGH; }
 void tearDown(void) {}
 
+// resendState reports a held button again, and nothing for a released one
+void test_button_sensor_resend_state()
+{
+    ButtonSensor sensor(7, 3);
+    sensor.begin();
+
+    sensor.resendState();
+    TEST_ASSERT_FALSE(sensor.getReading().has_value);
+
+    setMockDigitalValue(LOW);
+    sensor.scan();
+    sensor.scan();
+    sensor.scan();
+    TEST_ASSERT_TRUE(sensor.getReading().has_value);
+    TEST_ASSERT_FALSE(sensor.getReading().has_value);
+
+    sensor.resendState();
+    Reading r = sensor.getReading();
+    TEST_ASSERT_TRUE(r.has_value);
+    TEST_ASSERT_EQUAL(1, r.value);
+    TEST_ASSERT_EQUAL(7, r.pin);
+    TEST_ASSERT_FALSE(sensor.getReading().has_value);
+    setMockDigitalValue(HIGH);
+}
+
 int main(int argc, char** argv)
 {
     UNITY_BEGIN();
@@ -311,5 +336,6 @@ int main(int argc, char** argv)
     RUN_TEST(test_button_sensor_multiple_cycles);
     RUN_TEST(test_button_sensor_reading_clears_event);
 
+    RUN_TEST(test_button_sensor_resend_state);
     return UNITY_END();
 }

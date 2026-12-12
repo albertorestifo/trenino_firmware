@@ -382,4 +382,53 @@ const ModuleConfig* getCurrentConfig(uint8_t& num_modules)
     return currentModules();
 }
 
+// The largest stored configuration: header + MAX_MODULES records of a type
+// byte plus the longest payload (a full matrix; a gauge is 14 bytes).
+static_assert(EEPROM_INPUTS_ADDR + MAX_MODULES * (1 + 2 + MAX_MATRIX_PINS) <= EEPROM_SERIAL_ADDR,
+    "configuration would overlap the device serial");
+
+static uint8_t serialCheck(uint32_t serial)
+{
+    return EEPROM_SERIAL_CHECK_SEED ^ (uint8_t)serial ^ (uint8_t)(serial >> 8)
+        ^ (uint8_t)(serial >> 16) ^ (uint8_t)(serial >> 24);
+}
+
+uint32_t makeSerial(uint32_t seed, uint32_t now_us)
+{
+    // murmur3 finalizer over both inputs: every input bit moves every output bit.
+    uint32_t h = seed ^ (now_us * 0x9E3779B1u);
+    h ^= h >> 16;
+    h *= 0x85EBCA6Bu;
+    h ^= h >> 13;
+    h *= 0xC2B2AE35u;
+    h ^= h >> 16;
+    if (h == 0 || h == 0xFFFFFFFFu) h = 0x00C0FFEEu ^ seed;
+    if (h == 0 || h == 0xFFFFFFFFu) h = 1;
+    return h;
+}
+
+uint32_t getDeviceSerial(uint32_t seed)
+{
+    uint32_t serial = 0;
+    uint8_t check = 0;
+    eeprom_get(EEPROM_SERIAL_ADDR, serial);
+    eeprom_get(EEPROM_SERIAL_CHECK_ADDR, check);
+    if (serial != 0 && serial != 0xFFFFFFFFu && check == serialCheck(serial)) {
+        return serial;
+    }
+
+    serial = makeSerial(seed, micros());
+#if defined(EEPROM_NEEDS_COMMIT) || defined(EEPROM_USE_DUE_FLASH)
+    GaugeScheduler::suspend();
+#endif
+    // Check byte last: a write cut short reads as "no serial" and is made again.
+    eeprom_put(EEPROM_SERIAL_ADDR, serial);
+    eeprom_put(EEPROM_SERIAL_CHECK_ADDR, serialCheck(serial));
+    eeprom_commit();
+#if defined(EEPROM_NEEDS_COMMIT) || defined(EEPROM_USE_DUE_FLASH)
+    GaugeScheduler::resume();
+#endif
+    return serial;
+}
+
 } // namespace ConfigManager

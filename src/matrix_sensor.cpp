@@ -94,6 +94,15 @@ void MatrixSensor::scanButton(uint8_t row, uint8_t col, bool raw_pressed)
     }
 }
 
+void MatrixSensor::resendState()
+{
+    // Pressed buttons only. The queue keeps the newest EVENT_QUEUE_SIZE - 1
+    // events, so with more buttons held at once the earliest are not resent.
+    for (uint8_t idx = 0; idx < num_rows * num_cols; idx++) {
+        if (current_state[idx]) enqueueEvent(idx, true);
+    }
+}
+
 void MatrixSensor::enqueueEvent(uint8_t button_index, bool pressed)
 {
     // Calculate next tail position

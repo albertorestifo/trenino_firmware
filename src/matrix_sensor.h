@@ -55,6 +55,7 @@ public:
     bool begin() override;
     void scan() override;
     Reading getReading() override;
+    void resendState() override;
     ModuleType getType() const override { return ModuleType::Matrix; }
     uint8_t getPin() const override { return VIRTUAL_PIN_BASE; } // Base pin identifier
 

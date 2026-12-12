@@ -108,8 +108,8 @@ bool IdentityRequest::decode(const uint8_t* buffer, size_t length)
 size_t IdentityResponse::encode(uint8_t* buffer, size_t buffer_size) const
 {
     // 1 type + 4 request_id + 1 version_major + 1 version_minor + 1 version_patch + 4 config_id = 12,
-    // plus 1 board byte when the host asked for it
-    const size_t REQUIRED_SIZE = has_board ? 13 : 12;
+    // plus 1 board byte when the host asked for it, plus 4 serial bytes after it
+    const size_t REQUIRED_SIZE = has_serial ? 17 : (has_board ? 13 : 12);
 
     if (buffer_size < REQUIRED_SIZE) {
         return 0; // Buffer too small
@@ -141,8 +141,15 @@ size_t IdentityResponse::encode(uint8_t* buffer, size_t buffer_size) const
     buffer[offset++] = (config_id >> 16) & 0xFF;
     buffer[offset++] = (config_id >> 24) & 0xFF;
 
-    if (has_board) {
+    if (has_board || has_serial) {
         buffer[offset++] = board;
+    }
+
+    if (has_serial) {
+        buffer[offset++] = (serial >> 0) & 0xFF;
+        buffer[offset++] = (serial >> 8) & 0xFF;
+        buffer[offset++] = (serial >> 16) & 0xFF;
+        buffer[offset++] = (serial >> 24) & 0xFF;
     }
 
     return offset;
@@ -180,6 +187,11 @@ bool IdentityResponse::decode(const uint8_t* buffer, size_t length)
 
     has_board = length > REQUIRED_SIZE;
     board = has_board ? buffer[REQUIRED_SIZE] : BOARD_UNKNOWN;
+
+    has_serial = length >= REQUIRED_SIZE + 5;
+    serial = has_serial
+        ? ((uint32_t)buffer[13] << 0) | ((uint32_t)buffer[14] << 8) | ((uint32_t)buffer[15] << 16) | ((uint32_t)buffer[16] << 24)
+        : 0;
 
     return true;
 }

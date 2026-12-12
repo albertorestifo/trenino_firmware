@@ -37,6 +37,9 @@ void scan();
 // Populates the reading parameter with the sensor reading
 bool getNextReading(Modules::Reading& reading);
 
+// Every input reports its current state again (see IModule::resendState).
+void resendState();
+
 // Next unfiltered tick value of an input whose raw stream is on.
 // Returns false when there is none.
 bool getNextRawSample(Modules::Reading& sample);
