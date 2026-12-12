@@ -162,6 +162,9 @@ version in `src/device_info.h` on master, plus:
 | `buildDate` | When the build ran (ISO 8601) |
 | `devices[].sha256` | SHA-256 of that device's firmware file |
 
+Its images are named `trenino-<board>.nightly.firmware.<ext>`, so they can't be
+mistaken for a release's images; `devices[].firmwareFile` gives the name.
+
 Assets are replaced one at a time, with the manifest last, so a download can
 catch a file from the next build. Check each file against its `sha256` and
 retry on a mismatch.

@@ -13,17 +13,25 @@ on:
     branches: [master]
   workflow_dispatch:
 
-# A newer push supersedes a build that has not published yet.
+# One run at a time, and a newer push replaces a queued one. A running one is
+# never cancelled: cancelling mid-publish would leave the release half
+# replaced until master builds again.
 concurrency:
   group: nightly
-  cancel-in-progress: true
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    # Manual runs too: only master is ever published as the nightly.
+    if: github.ref == 'refs/heads/master'
     uses: ./.github/workflows/build-firmware.yml
 
   publish:
     needs: build
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -32,6 +40,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -48,12 +58,21 @@ jobs:
           minor=$(sed -nE 's/.*DEVICE_VERSION_MINOR = ([0-9]+);.*/\1/p' "$header")
           patch=$(sed -nE 's/.*DEVICE_VERSION_PATCH = ([0-9]+);.*/\1/p' "$header")
           version="$major.$minor.$patch"
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Could not read the version from $header (got '$version')" >&2
+            exit 1
+          fi
           echo "Firmware version on master: $version"
 
+          # Nightly images are named trenino-<board>.nightly.firmware.<ext>,
+          # so they can't be mistaken for a release's on the Releases page.
           for device_json in firmware/*.json; do
             file=$(jq -r .firmwareFile "$device_json")
-            sha=$(sha256sum "firmware/$file" | cut -d' ' -f1)
-            jq --arg sha "$sha" '. + {sha256: $sha}' "$device_json" > "$device_json.tmp"
+            nightly_file="${file/.firmware./.nightly.firmware.}"
+            mv "firmware/$file" "firmware/$nightly_file"
+            sha=$(sha256sum "firmware/$nightly_file" | cut -d' ' -f1)
+            jq --arg sha "$sha" --arg file "$nightly_file" \
+              '. + {firmwareFile: $file, sha256: $sha}' "$device_json" > "$device_json.tmp"
             mv "$device_json.tmp" "$device_json"
           done
 
@@ -82,7 +101,7 @@ jobs:
         run: |
           set -euo pipefail
           short=${GITHUB_SHA::7}
-          notes="Firmware built from master at $GITHUB_SHA. Replaced on every push to master. For testing only; the app offers it in dev mode."
+          notes="Untested firmware built from master at $GITHUB_SHA, replaced on every push to master. Do not flash it unless you are testing upcoming changes; use the latest release instead."
           if ! gh release view nightly > /dev/null 2>&1; then
             gh release create nightly --verify-tag --prerelease --latest=false \
               --title "Nightly (master $short)" --notes "$notes"
@@ -92,3 +111,11 @@ jobs:
           gh release upload nightly firmware/nightly.json --clobber
           gh release edit nightly --prerelease --latest=false \
             --title "Nightly (master $short)" --notes "$notes"
+
+          # Drop images no longer built (a renamed or removed board).
+          keep=$(cd firmware && ls)
+          gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
+            if ! grep -qxF "$name" <<< "$keep"; then
+              gh release delete-asset nightly "$name" --yes
+            fi
+          done

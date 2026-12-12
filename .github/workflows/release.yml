@@ -56,6 +56,20 @@ jobs:
           # Display the manifest for debugging
           cat firmware/release.json
 
+      # Notes run from the previous v* tag, so the rolling `nightly` tag is
+      # never taken as the previous release.
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --force --tags origin
+          previous=$(git tag --list 'v*' --sort=-v:refname | grep -vxF "$GITHUB_REF_NAME" | head -n1 || true)
+          args=(-f tag_name="$GITHUB_REF_NAME")
+          if [ -n "$previous" ]; then args+=(-f previous_tag_name="$previous"); fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" "${args[@]}" --jq .body > release-notes.md
+          cat release-notes.md
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
@@ -63,4 +77,4 @@ jobs:
             firmware/*.hex
             firmware/*.bin
             firmware/release.json
-          generate_release_notes: true
+          body_path: release-notes.md
