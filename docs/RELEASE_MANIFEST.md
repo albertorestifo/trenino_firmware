@@ -141,3 +141,31 @@ To get the latest release manifest:
 ```
 https://github.com/{owner}/{repo}/releases/latest/download/release.json
 ```
+
+## Nightly build of master
+
+Every push to `master` rebuilds all boards and replaces the assets of a
+prerelease tagged `nightly` (`.github/workflows/nightly.yml`). The tag moves to
+the built commit. It is for testing upcoming changes; the Trenino app offers it
+only in dev mode.
+
+Its manifest is `nightly.json`, deliberately not `release.json`: apps scan
+every release for `release.json`, and the nightly must never be offered as a
+release. It has the same shape as `release.json`, with `version` being the
+version in `src/device_info.h` on master, plus:
+
+| Field | Description |
+|-------|-------------|
+| `commit` | Full SHA of the built master commit |
+| `commitDate` | Commit date (ISO 8601) |
+| `commitTitle` | First line of the commit message |
+| `buildDate` | When the build ran (ISO 8601) |
+| `devices[].sha256` | SHA-256 of that device's firmware file |
+
+Assets are replaced one at a time, with the manifest last, so a download can
+catch a file from the next build. Check each file against its `sha256` and
+retry on a mismatch.
+
+```
+https://github.com/{owner}/{repo}/releases/download/nightly/nightly.json
+```

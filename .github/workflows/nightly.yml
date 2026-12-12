@@ -1,0 +1,94 @@
+name: Nightly
+
+# Keeps a rolling prerelease tagged `nightly` with firmware built from the
+# latest master, so the app (in dev mode) can flash upcoming changes. Its
+# manifest is `nightly.json`, never `release.json`: apps look for
+# release.json in every release, and must keep ignoring this one. Each device
+# entry carries the sha256 of its image, so an app that downloads while this
+# workflow is replacing assets notices the mismatch instead of flashing a mix
+# of two builds.
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# A newer push supersedes a build that has not published yet.
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-firmware.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: firmware
+          pattern: firmware-*
+          merge-multiple: true
+
+      - name: Generate nightly manifest
+        run: |
+          set -euo pipefail
+          header=src/device_info.h
+          major=$(sed -nE 's/.*DEVICE_VERSION_MAJOR = ([0-9]+);.*/\1/p' "$header")
+          minor=$(sed -nE 's/.*DEVICE_VERSION_MINOR = ([0-9]+);.*/\1/p' "$header")
+          patch=$(sed -nE 's/.*DEVICE_VERSION_PATCH = ([0-9]+);.*/\1/p' "$header")
+          version="$major.$minor.$patch"
+          echo "Firmware version on master: $version"
+
+          for device_json in firmware/*.json; do
+            file=$(jq -r .firmwareFile "$device_json")
+            sha=$(sha256sum "firmware/$file" | cut -d' ' -f1)
+            jq --arg sha "$sha" '. + {sha256: $sha}' "$device_json" > "$device_json.tmp"
+            mv "$device_json.tmp" "$device_json"
+          done
+
+          jq -s \
+            --arg version "$version" \
+            --arg commit "$GITHUB_SHA" \
+            --arg commit_date "$(git log -1 --format=%cI "$GITHUB_SHA")" \
+            --arg commit_title "$(git log -1 --format=%s "$GITHUB_SHA")" \
+            --arg built_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{version: $version, commit: $commit, commitDate: $commit_date,
+              commitTitle: $commit_title, buildDate: $built_at,
+              project: "trenino", devices: sort_by(.environment)}' \
+            firmware/*.json > nightly.json
+          rm firmware/*.json
+          mv nightly.json firmware/nightly.json
+          cat firmware/nightly.json
+
+      - name: Move the nightly tag to this commit
+        run: |
+          git tag -f nightly "$GITHUB_SHA"
+          git push -f origin refs/tags/nightly
+
+      # Assets are replaced in place (no new release each time, which would
+      # notify watchers on every push). The manifest goes last.
+      - name: Publish
+        run: |
+          set -euo pipefail
+          short=${GITHUB_SHA::7}
+          notes="Firmware built from master at $GITHUB_SHA. Replaced on every push to master. For testing only; the app offers it in dev mode."
+          if ! gh release view nightly > /dev/null 2>&1; then
+            gh release create nightly --verify-tag --prerelease --latest=false \
+              --title "Nightly (master $short)" --notes "$notes"
+          fi
+          shopt -s nullglob
+          gh release upload nightly firmware/*.hex firmware/*.bin --clobber
+          gh release upload nightly firmware/nightly.json --clobber
+          gh release edit nightly --prerelease --latest=false \
+            --title "Nightly (master $short)" --notes "$notes"
