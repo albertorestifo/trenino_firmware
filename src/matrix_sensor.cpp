@@ -11,6 +11,7 @@ MatrixSensor::MatrixSensor(uint8_t rows, uint8_t cols,
     , queue_tail(0)
     , debounce_threshold(DEFAULT_DEBOUNCE)
     , resend_idx(MAX_BUTTONS)
+    , resent_this_scan(false)
 {
     // Copy pin arrays
     for (uint8_t i = 0; i < num_rows; i++) {
@@ -50,6 +51,8 @@ bool MatrixSensor::begin()
 
 void MatrixSensor::scan()
 {
+    resent_this_scan = false;
+
     // Scan each row
     for (uint8_t row = 0; row < num_rows; row++) {
         // Activate current row (drive LOW)
@@ -122,10 +125,11 @@ Reading MatrixSensor::getReading()
     if (isQueueEmpty()) {
         // Then the presses resendState() asked for, one per call, once
         // every queued event is out (a press lost to a full queue too).
-        while (resend_idx < num_rows * num_cols) {
+        while (!resent_this_scan && resend_idx < num_rows * num_cols) {
             uint8_t idx = resend_idx++;
             if (current_state[idx]) {
                 last_reported[idx] = true;
+                resent_this_scan = true;
                 return Reading(1, ModuleType::Matrix, virtualPin(idx));
             }
         }

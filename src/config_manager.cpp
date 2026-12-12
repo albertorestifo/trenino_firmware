@@ -59,10 +59,12 @@ void eeprom_get(int address, T& value)
 #endif
 }
 
-void eeprom_commit()
+bool eeprom_commit()
 {
 #ifdef EEPROM_NEEDS_COMMIT
-    EEPROM.commit();
+    return EEPROM.commit();
+#else
+    return true;
 #endif
 }
 
@@ -466,14 +468,16 @@ uint32_t getDeviceSerial(uint32_t seed)
     // Check byte last: a write cut short reads as "no serial" and is made again.
     eeprom_put(EEPROM_SERIAL_ADDR, serial);
     eeprom_put(EEPROM_SERIAL_CHECK_ADDR, serialCheck(serial));
-    eeprom_commit();
+    // On ESP32 the read-back below sees the RAM cache, so only the commit's
+    // result tells whether the flash write worked.
+    bool committed = eeprom_commit();
 #if defined(EEPROM_NEEDS_COMMIT) || defined(EEPROM_USE_DUE_FLASH)
     GaugeScheduler::resume();
 #endif
     uint32_t stored = 0;
     eeprom_get(EEPROM_SERIAL_ADDR, stored);
     eeprom_get(EEPROM_SERIAL_CHECK_ADDR, check);
-    if (stored != serial || check != serialCheck(serial)) g_unstored_serial = serial;
+    if (!committed || stored != serial || check != serialCheck(serial)) g_unstored_serial = serial;
     return serial;
 }
 

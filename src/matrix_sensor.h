@@ -50,6 +50,9 @@ private:
     // Next button to check for resendState(); MAX_BUTTONS when idle. Resent
     // presses come after queued events and never displace them.
     uint8_t resend_idx;
+    // At most one resent press per scan, so a large matrix doesn't send dozens
+    // of frames in one loop pass and starve serial input on UART boards.
+    bool resent_this_scan;
 
 public:
     MatrixSensor(uint8_t rows, uint8_t cols,

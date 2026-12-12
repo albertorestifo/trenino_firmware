@@ -394,12 +394,19 @@ void test_matrix_sensor_resend_state()
     TEST_ASSERT_EQUAL(0, first.value);
     TEST_ASSERT_EQUAL(137, first.pin);
 
+    // One resent press per scan.
     uint8_t count = 0;
     Reading r;
-    while ((r = sensor.getReading()).has_value) {
-        TEST_ASSERT_EQUAL(1, r.value);
-        TEST_ASSERT_NOT_EQUAL(137, r.pin);
-        count++;
+    for (uint8_t pass = 0; pass < 20; pass++) {
+        sensor.scan();
+        uint8_t in_pass = 0;
+        while ((r = sensor.getReading()).has_value) {
+            TEST_ASSERT_EQUAL(1, r.value);
+            TEST_ASSERT_NOT_EQUAL(137, r.pin);
+            in_pass++;
+        }
+        TEST_ASSERT_LESS_OR_EQUAL(1, in_pass);
+        count += in_pass;
     }
     TEST_ASSERT_EQUAL(9, count);
     resetMockState();
