@@ -412,6 +412,36 @@ void test_matrix_sensor_resend_state()
     resetMockState();
 }
 
+// A button pressed during a resend is reported once, by its own edge
+void test_matrix_sensor_press_during_resend_is_not_doubled()
+{
+    resetMockState();
+    uint8_t rows[] = {2, 3};
+    uint8_t cols[] = {5, 6, 7, 8};
+    MatrixSensor sensor(2, 4, rows, cols);
+    sensor.begin();
+
+    // Six held buttons keep the cursor walking for six passes.
+    for (uint8_t i = 0; i < 6; i++) pressButton(i / 4, i % 4);
+    for (int i = 0; i < 3; i++) sensor.scan();
+    while (sensor.getReading().has_value) { }
+
+    sensor.resendState();
+    pressButton(1, 3); // index 7, after the cursor
+    uint8_t seven = 0, zero = 0;
+    for (int pass = 0; pass < 10; pass++) {
+        sensor.scan();
+        Reading r;
+        while ((r = sensor.getReading()).has_value) {
+            if (r.pin == 128 + 7) seven++;
+            if (r.pin == 128) zero++;
+        }
+    }
+    TEST_ASSERT_EQUAL(1, seven);
+    TEST_ASSERT_EQUAL(1, zero);
+    resetMockState();
+}
+
 int main(int argc, char** argv)
 {
     UNITY_BEGIN();
@@ -429,5 +459,6 @@ int main(int argc, char** argv)
     RUN_TEST(test_matrix_sensor_event_queue_overflow);
 
     RUN_TEST(test_matrix_sensor_resend_state);
+    RUN_TEST(test_matrix_sensor_press_during_resend_is_not_doubled);
     return UNITY_END();
 }

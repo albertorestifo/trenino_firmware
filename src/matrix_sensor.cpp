@@ -12,6 +12,7 @@ MatrixSensor::MatrixSensor(uint8_t rows, uint8_t cols,
     , debounce_threshold(DEFAULT_DEBOUNCE)
     , resend_idx(MAX_BUTTONS)
     , resent_this_scan(false)
+    , resend_pending(0)
 {
     // Copy pin arrays
     for (uint8_t i = 0; i < num_rows; i++) {
@@ -90,6 +91,8 @@ void MatrixSensor::scanButton(uint8_t row, uint8_t col, bool raw_pressed)
             current_state[idx] = raw_pressed;
             debounce_count[idx] = 0;
 
+            resend_pending &= ~((uint64_t)1 << idx);
+
             // Check if this is a new edge event
             if (current_state[idx] != last_reported[idx]) {
                 enqueueEvent(idx, current_state[idx]);
@@ -100,6 +103,10 @@ void MatrixSensor::scanButton(uint8_t row, uint8_t col, bool raw_pressed)
 
 void MatrixSensor::resendState()
 {
+    resend_pending = 0;
+    for (uint8_t idx = 0; idx < num_rows * num_cols; idx++) {
+        if (current_state[idx]) resend_pending |= (uint64_t)1 << idx;
+    }
     resend_idx = 0;
 }
 
@@ -127,7 +134,8 @@ Reading MatrixSensor::getReading()
         // every queued event is out (a press lost to a full queue too).
         while (!resent_this_scan && resend_idx < num_rows * num_cols) {
             uint8_t idx = resend_idx++;
-            if (current_state[idx]) {
+            if (resend_pending & ((uint64_t)1 << idx)) {
+                resend_pending &= ~((uint64_t)1 << idx);
                 last_reported[idx] = true;
                 resent_this_scan = true;
                 return Reading(1, ModuleType::Matrix, virtualPin(idx));

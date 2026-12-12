@@ -50,6 +50,9 @@ private:
     // Next button to check for resendState(); MAX_BUTTONS when idle. Resent
     // presses come after queued events and never displace them.
     uint8_t resend_idx;
+    // Buttons still to resend: the held ones when resendState() ran, minus
+    // any whose new edge was queued since (that edge already says it).
+    uint64_t resend_pending;
     // At most one resent press per scan, so a large matrix doesn't send dozens
     // of frames in one loop pass and starve serial input on UART boards.
     bool resent_this_scan;
